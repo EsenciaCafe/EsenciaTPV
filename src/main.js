@@ -7,6 +7,7 @@ import { checkoutTableId, fetchCheckoutTable, sameCheckoutItems, giftCardOrderRe
 import { renderKdsAccount } from './kdsAccount.js';
 import { openPaymentCorrection } from './paymentCorrectionUi.js';
 import { openCustomerInvoice } from './customerInvoiceUi.js';
+import { openInvoiceDirectory } from './invoiceDirectoryUi.js';
 import { clubServerEnabled } from './clubServerTransport.js';
 import { loadSaleById, loadKitchenPublication } from './db.js';
 import { clubEnabled, clubAfterSale, clubAfterRefund, initializeClub, clubLogout, clubLoginWithPin, clubPinEnabled, clubPinBridge, clubQueue, clubActor } from './clubRuntime.js';
@@ -1257,6 +1258,25 @@ async function showReceiptQrModal(transactionId) {
   });
 }
 
+const customerInvoicesEnabled = import.meta.env.VITE_CUSTOMER_INVOICES_ENABLED === 'true' && clubServerEnabled;
+const canManageInvoiceLinks = () => ['admin','manager'].includes(store.state.auth.profile?.role);
+function invoiceAccess() {
+  const staffId = store.state.auth.profile?.id;
+  const checkSession = () => {
+    if (!staffId || store.state.auth.profile?.id !== staffId || clubPinBridge?.currentStaff() !== staffId) {
+      throw Error('Vuelve a entrar con tu PIN para acceder a las facturas.');
+    }
+  };
+  return {canManage:canManageInvoiceLinks(), call:async(action,payload)=>{
+    if (store.isEmergencyMode() || !navigator.onLine) throw Error('Las facturas requieren conexión.');
+    await clubPinBridge?.ready();
+    checkSession();
+    const result = await clubPinBridge.action(action,payload);
+    checkSession();
+    return result;
+  }};
+}
+
 function showTransactionDetailModal(transactionId) {
   const tx = store.state.transactions.find(item => item.id === transactionId);
   if (!tx) return;
@@ -1434,7 +1454,7 @@ function showTransactionDetailModal(transactionId) {
               Corregir cobro
             </button>
           ` : ''}
-          ${import.meta.env.VITE_CUSTOMER_INVOICES_ENABLED === 'true' && clubServerEnabled && tx.type !== 'refund' ? `
+          ${customerInvoicesEnabled && tx.type !== 'refund' ? `
             <button class="pay-btn-opt payment-correction-open-btn" id="tx-customer-invoice-btn" style="min-height:48px; margin:0;">Factura con datos del cliente</button>
           ` : ''}
           ${(store.canRefundTransaction(tx) && store.canIssueRefunds()) ? `
@@ -1455,13 +1475,7 @@ function showTransactionDetailModal(transactionId) {
 
   const paymentCorrectionBtn = modal.querySelector('#tx-payment-correction-btn');
   modal.querySelector('#tx-customer-invoice-btn')?.addEventListener('click', () => {
-    const staffId = store.state.auth.profile?.id;
-    openCustomerInvoice({saleId:tx.id,call:async(action,payload)=>{
-      if (store.isEmergencyMode() || !navigator.onLine) throw Error('La emisión de facturas requiere conexión.');
-      await clubPinBridge?.ready();
-      if (!staffId || store.state.auth.profile?.id !== staffId || clubPinBridge?.currentStaff() !== staffId) throw Error('Vuelve a entrar con tu PIN para acceder a las facturas.');
-      return clubPinBridge.action(action,payload);
-    }});
+    openCustomerInvoice({saleId:tx.id,...invoiceAccess()});
   });
   if (paymentCorrectionBtn) {
     paymentCorrectionBtn.addEventListener('click', () => {
@@ -1663,6 +1677,11 @@ function renderAjustesView(state) {
       store.canCloseCash() ? `
           <button class="settings-tree-item" id="settings-to-cierre">
             <span>Cierre de Caja</span>
+            ${chevron}
+          </button>` : '',
+      customerInvoicesEnabled && canManageInvoiceLinks() ? `
+          <button class="settings-tree-item" id="settings-invoice-customers">
+            <span>Clientes de facturación</span>
             ${chevron}
           </button>` : '',
       store.canManageLoyalty() ? `
@@ -8482,6 +8501,7 @@ function setupEventListeners(container) {
   }
 
   const toFidelidadBtn = container.querySelector('#settings-to-fidelidad');
+  container.querySelector('#settings-invoice-customers')?.addEventListener('click', () => openInvoiceDirectory(invoiceAccess()));
 
   container.querySelector('#club-courtesy')?.addEventListener('click', showClubCourtesy);
   container.querySelector('#club-open-team')?.addEventListener('click', showClubPanel);

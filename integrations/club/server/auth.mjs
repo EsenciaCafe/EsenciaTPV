@@ -63,7 +63,9 @@ export function createPinAuth({db,sourceProject,sessionMs=12*60*60*1000}){
     where s.token_hash=$1 and t.secret_hash=$2 and t.active and e.active and p.active and s.expires_at>now() and s.credential_version=e.version`,[hash(String(token||'')),hash(String(device||''))])).rows[0];
    if(!row||!match(await derive(row.pin_code,row.salt),row.pin_hash))throw Error('Introduce tu PIN para acceder a Fidelidad.');
    if(expectedActor&&expectedActor!==row.actor_id)throw Error('El empleado ha cambiado.');
-   if(!['status','logout'].includes(action)&&!row.permissions.includes(action))throw Error('No tienes permiso para esta operación.');
+   const directory=['invoice_customer_search','invoice_customer_get','invoice_customer_link','invoice_customer_unlink'].includes(action);
+   const required=directory?['invoice_get','invoice_issue','lookup']:[action];
+   if(!['status','logout'].includes(action)&&!required.every(p=>row.permissions.includes(p)))throw Error('No tienes permiso para esta operación.');
    if(['promo_catalogue','promo_save','promo_holds','gift_points','withdraw_sale'].includes(action)&&row.role!=='admin')throw Error('Esta operación requiere encargado.');
    return {sourceProject,terminalId:row.terminal_id,employeeId:row.staff_id,actorId:row.actor_id,role:row.role,name:row.display_name};
   },

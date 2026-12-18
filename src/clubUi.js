@@ -74,7 +74,7 @@ export function showClubPanel() {
   void draw();
 }
 
-function scanClubQr(onValue,onManual=()=>{}) {
+export function scanClubQr(onValue,onManual=()=>{}) {
   const modal = dialog('Escanear QR de Club Esencia');
   const body = modal.querySelector('[data-body]');
   body.innerHTML = '<p>Apunta al QR del socio.</p><video muted playsinline></video><p role="status">Activando cámara…</p><button type="button" data-manual>Continuar sin cámara</button>'+(localDemo?'<section class="club-demo-help"><strong>Prueba local · Solo datos ficticios</strong><p>Los socios de la web no están en esta prueba. Puedes continuar con Ana sin cámara ni QR.</p><button type="button" data-demo-member>Usar Ana de prueba</button></section>':'');

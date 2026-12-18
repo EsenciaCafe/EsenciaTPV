@@ -34,6 +34,12 @@ export async function issueCustomerInvoice(db,context,input) {
     }
     const snapshot = await source(tx,id,true);
     if (input.sourceHash !== invoiceHash(snapshot)) throw Error('El ticket ha cambiado desde la revisión. Cierra y vuelve a abrir la factura.');
+    if (input.customerInvoiceId != null) {
+      const current = (await tx.query(`select invoice_id,link_id from tpv_bridge_private.invoice_customer_directory
+        left join tpv_bridge_private.invoice_customer_links using (tax_id) where tax_id=$1`,[customer.taxId])).rows[0];
+      if (!current || current.invoice_id !== input.customerInvoiceId) throw Error('La ficha del cliente ha cambiado. Vuelve a seleccionarla antes de emitir.');
+      if (input.qrLinkId != null && current.link_id !== input.qrLinkId) throw Error('El vínculo ha cambiado. Vuelve a leer el QR antes de emitir.');
+    }
     const {issued_at,invoice_year} = (await tx.query("select issued_at, to_char(issued_at at time zone 'Atlantic/Canary','YYYY') as invoice_year from (select clock_timestamp() as issued_at) t")).rows[0];
     const series = `F${invoice_year}`;
     const {number} = (await tx.query(`insert into tpv_bridge_private.customer_invoice_counters(series,next_number) values($1,2)

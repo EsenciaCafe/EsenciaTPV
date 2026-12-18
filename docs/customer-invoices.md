@@ -34,11 +34,32 @@ recupera desde el mismo boton para descargar el PDF.
   existentes siguen refiriendose al ticket original: la documentacion de una
   rectificacion de una factura completa requiere tratamiento adicional.
 
+## Clientes guardados
+
+Al emitir, la agenda pasa a mostrar los datos de la ultima factura de cada
+NIF normalizado (orden de emision, no fecha del consumo). Incluye las facturas
+anteriores sin copiarlas ni modificar sus documentos. Cancelar, descargar un PDF
+o reabrir una factura no actualiza la ficha. Para cambiar el NIF de una seleccion
+hay que elegir Otro cliente.
+
+El buscador por nombre o NIF muestra hasta diez resultados con NIF abreviado.
+La seleccion recupera la direccion y permite revisarla antes de emitir.
+Requiere la sesion del empleado con permisos invoice_get, invoice_issue y lookup.
+La busqueda por nombre o NIF no hace consultas a Club.
+
+Desde Ajustes > Clientes de facturacion o desde una factura emitida, admin y
+encargado pueden leer el QR de Club Esencia, comprobar el socio y confirmar el
+vinculo. Un NIF y un socio solo pueden tener un vinculo activo cada uno. Para
+cambiarlo se confirma primero la desvinculacion. El QR permite recuperar la
+ficha en proximas facturas; no se asignan puntos, no se vincula la venta y no
+se envian datos fiscales a Club. Las consultas de socio usan member.lookup.
+
 ## Activacion
 
 1. Ejecutar pruebas, revisar fiscalmente la serie y el circuito con la asesoria.
-2. Aplicar 20261116072723_customer_invoices.sql en el TPV (no en Club).
-3. Desplegar club-tpv incluyendo el nuevo modulo customer-invoices.mjs y
+2. Aplicar 20261116072723_customer_invoices.sql y despues
+   20261218143136_invoice_customer_directory.sql en el TPV (no en Club).
+3. Desplegar club-tpv incluyendo customer-invoices.mjs, invoice-directory.mjs y
    src/customerInvoice.js. Usa la conexion backend existente; no hay nuevas
    credenciales publicas ni RPC anonimas. No reprovisionar PINs/sesiones.
 4. Pages activa VITE_CUSTOMER_INVOICES_ENABLED por defecto. La variable del

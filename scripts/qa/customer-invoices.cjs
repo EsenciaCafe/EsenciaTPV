@@ -13,6 +13,9 @@ async page => {
       {description:'Tostas',options:['Serrano QCrema ×1'],qty:1,unitNet:5.6075,discountNet:0,base:5.61,total:6,taxRate:7},
       {description:'Tostas',options:['Aguacate ×1'],qty:1,unitNet:5.1402,discountNet:0,base:5.14,total:5.5,taxRate:7}]};
   let invoice=null,failOnce=true,issueRequests=0;
+  const member={id:'00000000-0000-4000-8000-000000000001',name:'Socia de prueba',code:'SOCIA1'};
+  const qr='esencia-club:v1:00000000-0000-4000-8000-000000000002';
+  let club=null,linkRequests=0;
   const writes=[];
   await page.context().routeWebSocket('**',socket=>socket.close());
   await page.route('**/*',async route=>{
@@ -23,8 +26,25 @@ async page => {
     let data=[];
     if(url.pathname.endsWith('/club-tpv')) {
       const input=req.postDataJSON();
+      const {p_action:action,p_payload:p}=input;
+      if(action.startsWith('invoice_')&&p._expectedActor!=='test-actor')throw Error('Missing employee check');
       if(input.p_action==='status')data={staffId:profile.id,actorId:'test-actor'};
       else if(input.p_action==='invoice_get')data=invoice?{invoice}:{invoice:null,source,sourceHash:'snapshot'};
+      else if(action==='invoice_customer_search'){
+        const found=p.query==='Cliente'||p.query===customer.taxId||(p.qr===qr&&club);
+        data={customers:found?[{invoiceId:'test-only',name:customer.name,city:customer.city,taxSuffix:'678Z',qrLinkId:p.qr?club.linkId:null}]:[]};
+      }else if(action==='invoice_customer_get')data={invoiceId:p.invoiceId,customer,club};
+      else if(action==='lookup'&&p.qr===qr)data=member;
+      else if(action==='invoice_customer_link'){
+        if(p.expectedMemberId!==member.id||p.qr!==qr||p.invoiceId!=='test-only')throw Error('Wrong link');
+        linkRequests++;
+        club={linkId:'test-link',name:member.name};
+        data={invoiceId:p.invoiceId,customer,club};
+      }else if(action==='invoice_customer_unlink'){
+        if(p.linkId!==club.linkId)throw Error('Wrong unlink');
+        club=null;
+        data={invoiceId:p.invoiceId,customer,club};
+      }
       else if(input.p_action==='invoice_issue') {
         issueRequests++;
         if(input.p_payload.sourceHash!=='snapshot')throw Error('Missing reviewed source');
@@ -54,6 +74,20 @@ async page => {
   await page.locator('#tx-customer-invoice-btn').click();
   const modal=page.locator('#customer-invoice-modal');
   await modal.locator('input[name="name"]').waitFor();
+  const search=modal.locator('input[type=search]');
+  await search.fill('Sin resultados');
+  await search.press('Enter');
+  await modal.getByText('No se encontraron clientes.').waitFor();
+  await search.fill('Cliente');
+  await modal.locator('.invoice-matches button').waitFor();
+  await page.screenshot({path:'output/playwright/invoice-directory-search.png',animations:'disabled'});
+  await modal.locator('.invoice-matches button').click();
+  await modal.getByText('Cliente guardado',{exact:true}).waitFor();
+  for(const [key,value] of Object.entries(customer))if(await modal.locator(`input[name="${key}"]`).inputValue()!==value)throw Error('Missing saved '+key);
+  await modal.locator('[data-primary]').click();
+  await modal.getByText('Editar datos').click();
+  await modal.getByText('Otro cliente').click();
+  if(await modal.locator('input[name="taxId"]').inputValue())throw Error('Previous customer leaked');
   for(const [key,value] of Object.entries(customer))await modal.locator(`input[name="${key}"]`).fill(value);
   const before=await modal.locator('.modal-body').evaluate(el=>el.scrollTop);
   await page.evaluate(async()=>{
@@ -82,6 +116,18 @@ async page => {
   await modal.getByText('Factura emitida',{exact:true}).waitFor();
   if(invoice.total!==15.7||invoice.customer.taxId!==customer.taxId)throw Error('Wrong invoice/tip/customer');
   await page.screenshot({path:'output/playwright/customer-invoice-issued-mobile.png',animations:'disabled'});
+  await modal.getByText('Ficha del cliente y Club Esencia').click();
+  const directory=page.locator('.invoice-directory');
+  const code=directory.getByPlaceholder('Pegar código QR');
+  await code.fill(qr);
+  await code.press('Enter');
+  await directory.getByText('Confirmar vínculo').waitFor();
+  await page.screenshot({path:'output/playwright/invoice-club-confirm.png',animations:'disabled'});
+  if(linkRequests)throw Error('Linked without confirmation');
+  await directory.getByText('Confirmar vínculo').click();
+  await directory.getByText('Desvincular',{exact:true}).waitFor();
+  if(linkRequests!==1)throw Error('Wrong link count');
+  await directory.locator('[data-close]').click();
   await page.waitForFunction(()=>!!window.jspdf?.jsPDF && !!window.jspdf.jsPDF.API.autoTable);
   const downloaded=page.waitForEvent('download');
   await modal.locator('[data-primary]').click();
@@ -94,6 +140,34 @@ async page => {
   await page.screenshot({path:'output/playwright/customer-invoice-desktop.png',animations:'disabled'});
   const overflow=await modal.evaluate(el=>el.scrollWidth>el.clientWidth);
   if(overflow)throw Error('Horizontal overflow');
+  await modal.locator('[data-back]').click();
+  await page.locator('#tx-detail-close-btn').click();
+  await page.locator('[data-tab="ajustes"]').click();
+  await page.locator('#settings-invoice-customers').click();
+  // Decode a real test QR from a fake camera stream, with no camera or Club access.
+  await page.evaluate(async qr=>{
+    const url=performance.getEntriesByType('resource').find(e=>e.name.includes('/qrcode.js')).name;
+    const {default:QRCode}=await import(url);
+    const canvas=await QRCode.toCanvas(qr,{width:480,margin:4});
+    const ctx=canvas.getContext('2d');
+    const stream=canvas.captureStream(10);
+    window.testCamera=stream;
+    const timer=setInterval(()=>{
+      if(!stream.active){clearInterval(timer);return;}
+      ctx.drawImage(canvas,0,0);
+    },100);
+    Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>stream});
+  },qr);
+  await directory.locator('[data-scan]').click();
+  await directory.locator('.invoice-matches button').click();
+  await page.waitForFunction(()=>!window.testCamera.active);
+  await directory.getByText('Desvincular',{exact:true}).waitFor();
+  await page.screenshot({path:'output/playwright/invoice-directory-desktop.png',animations:'disabled'});
+  await directory.getByText('Desvincular',{exact:true}).click();
+  await directory.getByText('Confirmar desvinculación').click();
+  await directory.getByText('Sin vínculo con Club Esencia').waitFor();
+  await directory.locator('[data-close]').click();
+  if(club||issueRequests!==2)throw Error('Unexpected follow-up operation');
   const saleWrites=writes.filter(p=>!p.endsWith('/club-tpv'));
   if(saleWrites.length)throw Error('Unexpected database write '+saleWrites.join(','));
   await page.evaluate(async invoice=>{
@@ -110,5 +184,5 @@ async page => {
   const longDownload=page.waitForEvent('download');
   await page.evaluate(()=>window.invoiceLongPdf.save('paginacion-prueba.pdf'));
   await (await longDownload).saveAs('output/playwright/customer-invoice-pagination-test.pdf');
-  return {stableFocusAndScroll:true,assetsRequiredBeforeIssuing:true,doubleClickGuard:true,retriedOnce:true,noSaleWrites:true,privateCustomer:true,pdfDownloaded:true,paginatedPdf:true};
+  return {directory:true,qrDecoded:true,clubLinkAndUnlink:true,stableFocusAndScroll:true,assetsRequiredBeforeIssuing:true,doubleClickGuard:true,retriedOnce:true,noSaleWrites:true,privateCustomer:true,pdfDownloaded:true,paginatedPdf:true};
 }

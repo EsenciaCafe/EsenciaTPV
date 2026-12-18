@@ -16,6 +16,27 @@
 .customer-invoice-lines small {display:block;color:var(--text-muted);line-height:1.6;}
 .customer-invoice-lines>div>strong {white-space:nowrap;}
 .customer-invoice-totals {display:grid;grid-template-columns:1fr auto;gap:12px;padding:20px 0;}
-.customer-invoice-dialog .modal-footer {display:flex;justify-content:flex-end;gap:12px;flex-shrink:0;}
+.customer-invoice-dialog .modal-footer {display:flex;justify-content:flex-end;gap:12px;flex-shrink:0;padding-top:12px;border-top:1px solid var(--border-color);}
 .customer-invoice-dialog .modal-footer button {min-height:48px;white-space:normal;}
 @media(max-width:420px){.customer-invoice-form{grid-template-columns:1fr;}.customer-invoice-dialog .modal-footer button{flex:1;}}
+.invoice-search,.invoice-selected,.invoice-club-panel form {display:flex;align-items:end;gap:10px;}
+.invoice-search label {display:grid;gap:8px;flex:1;min-width:0;font-weight:600;}
+.invoice-search input,.invoice-club-panel input {min-width:0;box-sizing:border-box;font-size:1rem;min-height:48px;}
+.invoice-search button,.invoice-club-panel form button,.invoice-selected button {flex-shrink:0;min-height:48px;}
+.customer-invoice-body [data-directory] {padding:18px 0;border-bottom:1px solid var(--border-color);}
+.invoice-selected {justify-content:space-between;align-items:center;overflow-wrap:anywhere;}
+.invoice-selected strong {color:var(--text-main);min-width:0;}
+.customer-invoice-dialog input {scroll-margin-block:14px;}
+.customer-invoice-form input:read-only {color:var(--text-muted);}
+.invoice-directory .invoice-search label {margin:0;}
+.invoice-matches:not(:empty) {display:grid;gap:8px;margin-top:12px;color:var(--text-muted);}
+.invoice-matches button {display:grid;gap:5px;text-align:left;background:var(--bg-panel);border:1px solid var(--border-color);border-radius:8px;color:var(--text-main);font:inherit;padding:12px;overflow-wrap:anywhere;cursor:pointer;}
+.invoice-matches small {color:var(--text-muted);font-size:.875rem;}
+.invoice-matches button:is(:hover,:focus-visible) {border-color:var(--primary);}
+.invoice-directory [data-profile] {overflow-wrap:anywhere;}
+.invoice-directory [data-profile] h4 {margin:6px 0 12px;font-size:1.2rem;}
+.invoice-directory [data-profile] p {margin:4px 0;line-height:1.5;}
+.invoice-club-panel {display:grid;gap:12px;padding:20px 0;margin:20px 0;border-block:1px solid var(--border-color);}
+.invoice-club-panel button,.invoice-directory [data-profile]>.btn {min-height:48px;white-space:normal;}
+.invoice-directory [data-message] {color:var(--text-muted);overflow-wrap:anywhere;}
+@media(max-width:360px){.invoice-search,.invoice-club-panel form {display:grid;grid-template-columns:minmax(0,1fr);}}

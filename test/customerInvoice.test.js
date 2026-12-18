@@ -88,8 +88,20 @@ test('invoice issuance is atomic, immutable, idempotent and leaves sales/fiscal 
     await assert.rejects(issueCustomerInvoice(adapter,context,nextInput),/simulated persistence/);
     assert.equal((await db.query('select next_number from tpv_bridge_private.customer_invoice_counters')).rows[0].next_number,2);
     await db.exec('drop trigger fail_invoice on tpv_bridge_private.customer_invoices');
-    const next=await issueCustomerInvoice(adapter,context,nextInput);
+    // Applying the directory after issuance must include previous recipients without rewriting them.
+    await db.exec('create table tpv_bridge_private.member_labels(id uuid primary key,name text);');
+    await db.exec(await readFile(new URL('../supabase/migrations/20261218143136_invoice_customer_directory.sql',import.meta.url),'utf8'));
+    const saved=async()=> (await db.query('select invoice_id,customer from tpv_bridge_private.invoice_customer_directory')).rows;
+    assert.deepEqual(await saved(),[{invoice_id:a.id,customer:a.customer}]);
+    const updated={...customer,address:'Calle nueva 2',taxId:'12.345.678-z'};
+    await assert.rejects(issueCustomerInvoice(adapter,context,{...nextInput,customer:updated,customerInvoiceId:'old'}),/ficha/);
+    await assert.rejects(issueCustomerInvoice(adapter,context,{...nextInput,customer:updated,customerInvoiceId:a.id,qrLinkId:'removed'}),/vínculo/);
+    const next=await issueCustomerInvoice(adapter,context,{...nextInput,customer:updated,customerInvoiceId:a.id});
     assert.match(next.fiscalNumber,/-000002$/);assert.equal(next.previousHash,a.hash);
+    assert.deepEqual(await saved(),[{invoice_id:next.id,customer:invoiceCustomer(updated)}]);
+    assert.deepEqual(await issueCustomerInvoice(adapter,context,input),a);
+    assert.deepEqual(await saved(),[{invoice_id:next.id,customer:invoiceCustomer(updated)}]);
+    assert.deepEqual((await getCustomerInvoice(adapter,sale.id)).invoice,a);
     await addSale('refunded');
     await db.query("insert into sales(id,type,parent_sale_id) values('refund','refund','refunded')");
     await assert.rejects(issueCustomerInvoice(adapter,context,{...input,saleId:'refunded'}),/devolución/);
@@ -98,7 +110,7 @@ test('invoice issuance is atomic, immutable, idempotent and leaves sales/fiscal 
     // Backend dispatch must authorize before any access to customer PII.
     const queries=[];
     const denied=createTpvBridge({db:{query:async sql=>{queries.push(sql);return {rows:[]};}},send:async()=>{},sourceProject:'test'});
-    for(const action of ['invoice_get','invoice_issue'])await assert.rejects(denied.call({p_action:action,p_payload:input}),/PIN/);
-    assert.ok(queries.every(sql=>!sql.includes('customer_invoices')));
+    for(const action of ['invoice_get','invoice_issue','invoice_customer_get','invoice_customer_search','invoice_customer_link','invoice_customer_unlink'])await assert.rejects(denied.call({p_action:action,p_payload:input}),/PIN/);
+    assert.ok(queries.every(sql=>!sql.includes('customer_invoice')&&!sql.includes('invoice_customer')));
   }finally{await db.close();}
 });
