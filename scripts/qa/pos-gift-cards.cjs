@@ -2,7 +2,8 @@ async page => {
   const origin = 'http://127.0.0.1:4177';
   const profile = { id: 'gift-test', display_name: 'Caja de prueba', role: 'admin', active: true };
   const code = 'ES-0123-4567-89AB-CDEF-0123';
-  let issueId, issueCalls = 0, authorized, sale;
+  let giftOrder, receiptCalls = 0, authorized, sale;
+  const giftId = 'esencia-tarjeta-regalo';
   await page.context().routeWebSocket('**', socket => socket.close());
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -11,15 +12,24 @@ async page => {
     let data = [];
     if (url.pathname.endsWith('/staff_profiles')) data = [profile];
     if (url.pathname.endsWith('/tpv_state')) data = {id:'global',tables:[],direct_sale:{items:[]},updated_at:new Date().toISOString()};
-    if (url.pathname.endsWith('/club-tpv')) data = { staffId: profile.id, actorId: 'test-actor' };
+    if (url.pathname.endsWith('/menu_items')) data = [{id:giftId,name:'Tarjeta regalo',price:0,modifiers:[]}];
+    if (url.pathname.endsWith('/club-tpv')) {
+      const input = req.postDataJSON();
+      data = { staffId: profile.id, actorId: 'test-actor' };
+      if (input.p_action === 'finalize_sale') {
+        giftOrder = input.p_payload.transaction;
+        if (giftOrder.total !== 25 || giftOrder.items[0].id !== giftId || giftOrder.payments[0].method !== 'Tarjeta') throw Error('Comanda incorrecta');
+        data = { orderId:giftOrder.id,retail:null,fiscal:null,funding:[
+          {id:'mov-1',order_id:giftOrder.id,cents:2500,tender:'BBVA',created_at:new Date().toISOString()}] };
+      }
+    }
     if (url.pathname.endsWith('/pos-gift-cards')) {
       const input = req.postDataJSON();
-      if (input.action === 'issue') {
-        issueCalls++;
-        if (issueId && issueId !== input.requestId) throw Error('Se duplicó la emisión');
-        issueId = input.requestId;
-        if (issueCalls === 1) return route.abort('failed');
-        data = { code, cents: input.cents, tender: input.tender, createdAt: new Date().toISOString() };
+      if (input.action === 'issue') throw Error('Emisión independiente inesperada');
+      if (input.action === 'sale_cards') {
+        if (!giftOrder || input.orderId !== giftOrder.id) throw Error('Emisión sin ticket cobrado');
+        if (++receiptCalls === 1) return route.abort('failed');
+        data = [{code,cents:2500,createdAt:new Date().toISOString()}];
       } else if (input.action === 'lookup') data = { giftCard: { gan: code, balance: 25, last4: '0123', state: 'ACTIVE' } };
       else if (input.action === 'authorize') {
         authorized = input;
@@ -41,19 +51,28 @@ async page => {
   await page.goto(origin);
   await page.locator('#app-loading-overlay').waitFor({ state: 'detached' });
   await page.locator('[data-tab="mesas"]').click();
-  await page.getByRole('button', { name: 'Vender tarjeta regalo' }).click();
+  if (await page.getByRole('button',{name:'Vender tarjeta regalo'}).count()) throw Error('Sigue el botón de Mesas');
+  await page.locator('[data-tab="inicio"]').click();
+  await page.locator('[data-pos-tab="productos"]').click();
+  await page.locator('#prod-search-input').fill('regalo');
+  await page.locator('.product-row-btn').getByText('Tarjeta regalo').click();
   const dialog = page.locator('dialog.gift-sale');
   await dialog.getByLabel('Importe en euros').fill('25');
-  await dialog.getByLabel('Medio de cobro').selectOption('SumUp');
-  await dialog.getByRole('button', { name: 'Confirmar cobro y emitir' }).click();
-  await dialog.getByRole('button', { name: 'Recuperar tarjeta' }).click();
+  if (await dialog.locator('select').count()) throw Error('Selector de cobro duplicado');
+  await dialog.getByRole('button',{name:'Añadir a la comanda'}).click();
+  if (giftOrder) throw Error('Emitida antes de cobrar');
+  await page.locator('#quick-pay-trigger').click();
+  await page.locator('#drawer-pay-btn').click();
+  await page.locator('.payment-method-card[data-method="Tarjeta"]').click();
+  await page.locator('#payment-confirm-btn').click();
+  await dialog.getByRole('button',{name:'Volver a consultar'}).click();
   await dialog.locator('code').getByText(code).waitFor();
   await page.screenshot({path: 'output/playwright/gift-card-counter-mobile.png'});
   if (await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error('Tarjeta desbordada');
   await page.emulateMedia({media:'print'});
-  if (!(await dialog.locator('code').isVisible()) || await dialog.getByText('Imprimir tarjeta').isVisible()) throw Error('Impresión incorrecta');
+  if (!(await dialog.locator('code').isVisible()) || await dialog.getByText('Imprimir',{exact:true}).isVisible()) throw Error('Impresión incorrecta');
   await page.emulateMedia({media:'screen'});
-  await dialog.getByText('Tarjeta entregada').click();
+  await dialog.getByRole('button',{name:'Cerrar'}).click();
   const totals = await page.evaluate(async () => {
     const moduleUrl = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/store.js').name;
     const {store} = await import(moduleUrl);
@@ -66,9 +85,9 @@ async page => {
     store.state.selectedTableId = null;
     store.state.directSaleTicket = { items: [{ id:'cafe',ticketItemId:'prueba-linea',name:'Café',qty:1,price:3,selectedOptions:[] }] };
     store.emitChange({source:'qa'});
-    return [sum.giftIssueSumUp, mixed.expectedCash, mixed.expectedCard, mixed.totalSales];
+    return [sum.giftIssueBBVA, mixed.expectedCash, mixed.expectedCard, mixed.totalSales];
   });
-  if (totals.join() !== '25,10,5,0') throw Error('Cierre incorrecto: '+totals);
+  if (totals.join() !== '25,10,30,0') throw Error('Cierre incorrecto: '+totals);
   await page.setViewportSize({width:1280,height:800});
   await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
   await page.locator('[data-method="Tarjeta Regalo"]').click();
@@ -81,5 +100,5 @@ async page => {
   if (authorized.cents !== 300 || sale.id !== authorized.saleId || sale.payments[0].provider !== 'Esencia' || JSON.stringify(sale).includes(code)) {
     throw Error('Canje incorrecto');
   }
-  return { issueCalls, oneIssue: true, closure: totals, redeemedCents: authorized.cents };
+  return { receiptCalls, oneIssue: true, closure: totals, redeemedCents: authorized.cents };
 }

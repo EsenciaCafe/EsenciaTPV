@@ -20,7 +20,7 @@ function notifyDbError(operation, errorMessage) {
   }));
 }
 
-function mapFiscalDocument(row) {
+export function mapFiscalDocument(row) {
   if (!row) return null;
   return {
     id: row.id,

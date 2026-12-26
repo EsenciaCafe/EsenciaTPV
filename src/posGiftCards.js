@@ -8,7 +8,7 @@ export function normalizeGiftCode(raw) {
 }
 
 export async function callPosGiftCard(staffId, input) {
-  const current = JSON.parse(localStorage.getItem('esencia-club-pin-session-v1') || 'null');
+  const current = JSON.parse(localStorage.getItem('esencia-club-pin-session-v1') || sessionStorage.getItem('esencia-club-pin-session-v1') || 'null');
   if (!staffId || current?.staffId !== staffId || !current.token) throw Error('Vuelve a entrar con tu PIN en el TPV.');
   const response = await fetch(import.meta.env.VITE_SUPABASE_URL + '/functions/v1/pos-gift-cards', {
     method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000),

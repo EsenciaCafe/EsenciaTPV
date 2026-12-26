@@ -40,7 +40,8 @@ import {
   redeemSquareGiftCard
 } from './squareGiftCards.js';
 import { callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
-import { openGiftCardSale } from './posGiftCardUi.js';
+import { selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
+import { GIFT_ARTICLE_ID, hasGiftArticle } from './giftArticle.js';
 import { createOrderFingerprint } from './orderIdentity.js';
 import {
   bindMenuManager,
@@ -857,6 +858,27 @@ function renderKeypadView() {
 }
 
 // 5. Atajos (3x3 Grid Navigation) View
+function addCatalogArticle(itemId, name) {
+  if (itemId === GIFT_ARTICLE_ID) {
+    selectGiftAmount(cents => {
+      store.addItemToActiveTicket(itemId, [], 1, '', cents);
+      showToast('Tarjeta regalo añadida a la comanda.', 'success');
+    });
+  } else if (itemHasModifiers(itemId)) {
+    showModifierSelectionModal(itemId);
+  } else {
+    store.addItemToActiveTicket(itemId);
+    if (name) showToast(`Añadido: ${name}`, 'success');
+  }
+}
+
+function openIssuedCards(orderId) {
+  return showGiftReceipt(async () => {
+    await clubPinBridge?.ready();
+    return callPosGiftCard(store.state.auth.profile?.id, { action: 'sale_cards', orderId });
+  });
+}
+
 function renderAtajosView(state) {
   const currentKey = state.gridPath[state.gridPath.length - 1];
   const items = state.gridItems[currentKey] || [];
@@ -913,7 +935,7 @@ function renderAtajosView(state) {
             ${deleteBadge}
             <div class="article-card-overlay">
               <span class="article-card-name">${item.name}</span>
-              <span class="article-card-price">${item.price.toFixed(2)}€</span>
+              <span class="article-card-price">${item.itemId === GIFT_ARTICLE_ID ? 'Importe libre' : item.price.toFixed(2) + '€'}</span>
             </div>
           </div>
         `);
@@ -938,7 +960,7 @@ function renderProductsView(state) {
   const rowsHTML = filtered.map(item => `
     <button class="product-row-btn" data-item-id="${item.id}">
       <span class="product-row-name">${item.name}</span>
-      <span class="product-row-price">${item.price.toFixed(2)}€</span>
+      <span class="product-row-price">${item.id === GIFT_ARTICLE_ID ? 'Importe libre' : item.price.toFixed(2) + '€'}</span>
     </button>
   `).join('');
 
@@ -1022,7 +1044,6 @@ function renderTablesView(state) {
   return `
     <div class="tables-view">
       ${pendingPreviousClosureHtml}
-      ${clubServerEnabled ? `<button type="button" class="btn btn-secondary" id="sell-gift-card" ${store.canUseExternalServices() ? '' : 'disabled title="Requiere conexión"'}>Vender tarjeta regalo</button>` : ''}
       <div class="tables-summary">
         <div>
           <span class="tables-summary-label">Mesas ocupadas</span>
@@ -1059,6 +1080,18 @@ function renderTransaccionesView(state) {
   const filterLabel = TRANSACTION_PAYMENT_FILTERS.find(item => item.id === activeFilter)?.label || 'Todos';
   const todayKey = getTransactionDayKey({ createdAt: new Date().toISOString() });
   const selectedDate = state.selectedTransactionDate || todayKey;
+  const issued = new Map();
+  for (const movement of state.posGiftIssues || []) {
+    if (!movement.order_id || store.toLocalDateKey(new Date(movement.created_at)) !== selectedDate) continue;
+    if (activeFilter !== 'all' && activeFilter !== (movement.tender === 'Efectivo' ? 'cash' : 'card')) continue;
+    const order = issued.get(movement.order_id) || { cents: 0, date: movement.created_at };
+    order.cents += movement.cents;
+    issued.set(movement.order_id, order);
+  }
+  const giftRows = [...issued].sort((a,b) => Date.parse(b[1].date) - Date.parse(a[1].date)).map(([id, entry]) =>
+    `<button class="tx-card" data-gift-order="${escapeHtml(id)}"><span class="tx-meta"><strong>Tarjeta regalo</strong>
+      <span class="tx-date-method">${new Date(entry.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})} · Ver tarjeta emitida</span>
+      </span><strong>${(entry.cents / 100).toFixed(2)}€</strong></button>`).join('');
   const dayTransactions = (state.transactions || [])
     .filter(tx => getTransactionDayKey(tx) === selectedDate);
   const paymentSummary = buildTransactionPaymentSummary(dayTransactions, {
@@ -1158,11 +1191,12 @@ function renderTransaccionesView(state) {
       </div>
       ${filtersHtml}
       <div class="tx-history-list">
+        ${giftRows}
         ${state.salesHistoryLoading
           ? '<p class="tx-empty-state">Cargando transacciones...</p>'
           : daySections.length > 0
             ? daySections
-            : '<p class="tx-empty-state">No hay transacciones cobradas este día</p>'}
+            : giftRows ? '' : '<p class="tx-empty-state">No hay transacciones cobradas este día</p>'}
       </div>
     </div>
   `;
@@ -4340,7 +4374,7 @@ function render(state = store.state) {
           <div style="flex-grow:1; overflow-y:auto; position:relative;">
             ${posWorkspace}
           </div>
-          ${state.activePosTab === 'atajos' ? renderQuickPayBar() : ''}
+          ${['atajos', 'productos'].includes(state.activePosTab) ? renderQuickPayBar() : ''}
         </div>
       `;
     }
@@ -4923,7 +4957,12 @@ function showItemNoteModal(ticketItemId) {
 }
 
 function showDiscountModal(preselectedTicketItemId = '') {
-  const items = store.getActiveItems();
+  const activeItems = store.getActiveItems();
+  const items = activeItems.filter(item => item.id !== GIFT_ARTICLE_ID || item.discountPercent);
+  if (activeItems.length && (!items.length || (preselectedTicketItemId && !items.some(item => item.ticketItemId === preselectedTicketItemId)))) {
+    showToast('La tarjeta regalo se carga por el importe elegido.', 'warning');
+    return;
+  }
   if (items.length === 0) {
     showToast('No hay articulos en la comanda.', 'warning');
     return;
@@ -5469,6 +5508,15 @@ function showReassignTableModal() {
 
 // Modal de pago unificado y táctil
 function showPaymentModal(totalAmount) {
+  const issuingGift = hasGiftArticle(store.getActiveItems());
+  if (issuingGift && (!store.canUseExternalServices() || !clubServerEnabled || clubPinBridge?.currentStaff() !== store.state.auth.profile?.id)) {
+    showToast('Conecta el TPV e inicia sesión con tu PIN para emitir la tarjeta.', 'warning');
+    return;
+  }
+  if (store.getActiveItems().some(i => i.id === GIFT_ARTICLE_ID && (i.clubPromotion || i.discountPercent))) {
+    showToast('Retira el descuento de la tarjeta regalo para cargar su importe completo.', 'warning');
+    return;
+  }
   if (!store.canProcessSales()) {
     showToast('Sin conexión: activa el modo de emergencia en el dispositivo designado antes de cobrar.', 'warning');
     return;
@@ -5900,6 +5948,7 @@ function showPaymentModal(totalAmount) {
       isDrawerOpen = false;
       stopGiftCardScanner();
       modal.remove();
+      if (transaction.giftOrderId) await openIssuedCards(transaction.giftOrderId);
       if (kdsCheckoutTableId) returnToKds();
       return transaction;
     }
@@ -5910,7 +5959,7 @@ function showPaymentModal(totalAmount) {
       return null;
     }
 
-    if (clubEnabled && transaction && loyaltySnapshot) {
+    if (clubEnabled && transaction && !transaction.giftOnly && loyaltySnapshot) {
       const clubResult = await clubAfterSale(transaction);
       showToast(clubResult.message, clubResult.type);
     } else if (!clubEnabled && transaction && loyaltySnapshot && !existingLoyaltyAward && store.canUseExternalServices()) {
@@ -5935,6 +5984,7 @@ function showPaymentModal(totalAmount) {
     isDrawerOpen = false;
     stopGiftCardScanner();
     modal.remove();
+    if (transaction.giftOrderId) await openIssuedCards(transaction.giftOrderId);
     if (kdsCheckoutTableId) returnToKds();
     return transaction;
     } catch (error) {
@@ -6495,7 +6545,7 @@ function showPaymentModal(totalAmount) {
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:20px; height:20px; color:${selectedMethod === 'Efectivo' ? '#10b981' : 'var(--text-muted)'};"><rect x="2" y="6" width="20" height="12" rx="2" /><circle cx="12" cy="12" r="2" /><path d="M6 12h.01M18 12h.01" /></svg>
               <span>Efectivo</span>
             </button>
-            <button class="payment-method-card ${selectedMethod === 'Tarjeta Regalo' ? 'active' : ''}" data-method="Tarjeta Regalo" ${!store.canUseExternalServices() ? 'disabled title="Requiere conexion"' : ''} style="background:var(--bg-item); border: 1px solid var(--border-color); border-radius:var(--border-radius-md); padding:12px 6px; display:flex; flex-direction:column; align-items:center; gap:6px; cursor:pointer; color:var(--text-main); font-family:var(--font-family); font-weight:600; font-size:0.72rem; transition:all 0.2s ease;">
+            <button class="payment-method-card ${selectedMethod === 'Tarjeta Regalo' ? 'active' : ''}" data-method="Tarjeta Regalo" ${issuingGift ? 'disabled title="El saldo se carga en efectivo o con datáfono"' : !store.canUseExternalServices() ? 'disabled title="Requiere conexion"' : ''} style="background:var(--bg-item); border: 1px solid var(--border-color); border-radius:var(--border-radius-md); padding:12px 6px; display:flex; flex-direction:column; align-items:center; gap:6px; cursor:pointer; color:var(--text-main); font-family:var(--font-family); font-weight:600; font-size:0.72rem; transition:all 0.2s ease;">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" style="width:20px; height:20px; color:${selectedMethod === 'Tarjeta Regalo' ? 'var(--secondary)' : 'var(--text-muted)'};"><rect x="3" y="8" width="18" height="12" rx="2" /><path d="M12 8v12M3 12h18M7.5 8a2.5 2.5 0 1 1 4.5 0M16.5 8a2.5 2.5 0 1 0-4.5 0" /></svg>
               <span>Regalo</span>
             </button>
@@ -7822,6 +7872,9 @@ function setupEventListeners(container) {
     });
   });
 
+  container.querySelectorAll('[data-gift-order]').forEach(button => {
+    button.onclick = () => openIssuedCards(button.dataset.giftOrder);
+  });
   container.querySelectorAll('[data-transaction-id]').forEach(btn => {
     btn.addEventListener('click', () => {
       showTransactionDetailModal(btn.dataset.transactionId);
@@ -7991,13 +8044,7 @@ function setupEventListeners(container) {
     card.addEventListener('click', (e) => {
       if (store.state.isEditingGrid) return;
       const itemId = card.dataset.itemId;
-      if (itemId) {
-        if (itemHasModifiers(itemId)) {
-          showModifierSelectionModal(itemId);
-        } else {
-          store.addItemToActiveTicket(itemId);
-        }
-      }
+      if (itemId) addCatalogArticle(itemId);
     });
   });
 
@@ -8032,14 +8079,7 @@ function setupEventListeners(container) {
   container.querySelectorAll('.product-row-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const itemId = btn.dataset.itemId;
-      if (itemId) {
-        if (itemHasModifiers(itemId)) {
-          showModifierSelectionModal(itemId);
-        } else {
-          store.addItemToActiveTicket(itemId);
-          showToast(`Añadido: ${btn.querySelector('.product-row-name').innerText}`, 'success');
-        }
-      }
+      if (itemId) addCatalogArticle(itemId, btn.querySelector('.product-row-name').innerText);
     });
   });
 
@@ -8058,7 +8098,7 @@ function setupEventListeners(container) {
         scrollArea.innerHTML = filtered.map(item => `
           <button class="product-row-btn" data-item-id="${item.id}">
             <span class="product-row-name">${item.name}</span>
-            <span class="product-row-price">${item.price.toFixed(2)}€</span>
+            <span class="product-row-price">${item.id === GIFT_ARTICLE_ID ? 'Importe libre' : item.price.toFixed(2) + '€'}</span>
           </button>
         `).join('') || '<p style="text-align:center; padding: 20px; color: var(--text-muted);">No se encontraron productos</p>';
         
@@ -8066,14 +8106,7 @@ function setupEventListeners(container) {
         scrollArea.querySelectorAll('.product-row-btn').forEach(row => {
           row.addEventListener('click', () => {
             const itemId = row.dataset.itemId;
-            if (itemId) {
-              if (itemHasModifiers(itemId)) {
-                showModifierSelectionModal(itemId);
-              } else {
-                store.addItemToActiveTicket(itemId);
-                showToast(`Añadido: ${row.querySelector('.product-row-name').innerText}`, 'success');
-              }
-            }
+            if (itemId) addCatalogArticle(itemId, row.querySelector('.product-row-name').innerText);
           });
         });
       }
@@ -8498,19 +8531,6 @@ function setupEventListeners(container) {
     });
   }
 
-  container.querySelector('#sell-gift-card')?.addEventListener('click', async () => {
-    const staffId = store.state.auth.profile?.id;
-    await clubPinBridge?.ready();
-    if (!staffId || clubPinBridge?.currentStaff() !== staffId || !store.canUseExternalServices()) {
-      showToast('Para emitir una tarjeta, conecta el TPV e inicia sesión con tu PIN.', 'warning');
-      return;
-    }
-    openGiftCardSale({ staffId, issue: async request => {
-      if (staffId !== store.state.auth.profile?.id || !store.canUseExternalServices()) throw Error('Se necesita conexión y la sesión del empleado.');
-      await clubPinBridge?.ready();
-      return callPosGiftCard(staffId, { action: 'issue', ...request });
-    }, onIssued: row => store.recordGiftCardIssue(row) });
-  });
   const pendingClosureBtn = container.querySelector('[data-open-cash-closure-date]');
   if (pendingClosureBtn) {
     pendingClosureBtn.addEventListener('click', async () => {

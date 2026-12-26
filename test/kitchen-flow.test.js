@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {GIFT_ARTICLE_ID} from '../src/giftArticle.js';
 import {kitchenRule,kitchenSelectionError,kitchenSnapshot,isLinkedKitchenOption} from '../src/kitchenCatalog.js';
 
 // Exercise the production Store methods without its singleton constructor,
@@ -13,7 +14,7 @@ const methods=['addItemToActiveTicket','updateTicketItemModifiers','getActiveIte
 });
 const declaration=`class Store {${methods.join('\n')}}`;
 let sequence=0;
-const Store=new Function('kitchenSelectionError','kitchenSnapshot','isLinkedKitchenOption','createUuid',`${declaration}; return Store;`)(kitchenSelectionError,kitchenSnapshot,isLinkedKitchenOption,()=>`line-${++sequence}`);
+const Store=new Function('kitchenSelectionError','kitchenSnapshot','isLinkedKitchenOption','createUuid','GIFT_ARTICLE_ID',`${declaration}; return Store;`)(kitchenSelectionError,kitchenSnapshot,isLinkedKitchenOption,()=>`line-${++sequence}`,GIFT_ARTICLE_ID);
 const kdsSource=readFileSync(new URL('../src/kds.js',import.meta.url),'utf8');
 const start=kdsSource.indexOf('function renderItem(');
 const renderSource=kdsSource.slice(start,kdsSource.indexOf('\nfunction ',start+1));

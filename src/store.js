@@ -2,7 +2,8 @@ import { kitchenSelectionError, kitchenSnapshot, isLinkedKitchenOption } from '.
 import { fetchCheckoutTable, sameCheckoutItems, checkoutSnapshot } from './kdsCheckout.js';
 import { promotionDiscount } from './clubPromotionMath.js';
 import { buildPaymentCorrection, paymentCorrectionSnapshot } from './paymentCorrection.js';
-import {clubServerEnabled} from './clubServerTransport.js';
+import {clubServerEnabled, serverClubAction} from './clubServerTransport.js';
+import { GIFT_ARTICLE_ID, hasGiftArticle } from './giftArticle.js';
 import { callPosGiftCard } from './posGiftCards.js';
 import {
   loadCatalog,
@@ -19,6 +20,7 @@ import {
   upsertSaleRecord,
   correctSalePayments,
   finalizeOnlineSale,
+  mapFiscalDocument,
   loadSalesByDateRange,
   loadSaleById,
   loadCashClosures,
@@ -2070,7 +2072,13 @@ class Store {
     const giftCents = { Efectivo: 0, SumUp: 0, BBVA: 0 };
     for (const row of this.state.posGiftIssues) {
       const when = new Date(row.created_at);
-      if (this.toLocalDateKey(when) === date && when.getTime() > sinceTime && when.getTime() <= (options.untilTime ?? Infinity)) giftCents[row.tender] += row.cents;
+      if (this.toLocalDateKey(when) === date && when.getTime() > sinceTime && when.getTime() <= (options.untilTime ?? Infinity)) {
+        giftCents[row.tender] += row.cents;
+        const tip = Number(row.tip_cents || 0) / 100;
+        summary.totalTips += tip;
+        summary.expectedCard += tip;
+        summary.expectedCash -= tip;
+      }
     }
     summary.giftIssueCash = giftCents.Efectivo / 100;
     summary.giftIssueBBVA = giftCents.BBVA / 100;
@@ -2653,9 +2661,11 @@ class Store {
     return true;
   }
 
-  addItemToActiveTicket(itemId, selectedOptions = [], quantity = 1, note = '') {
+  addItemToActiveTicket(itemId, selectedOptions = [], quantity = 1, note = '', giftCents = null) {
     const menuItem = this.state.menuItems.find(item => item.id === itemId);
     if (!menuItem) return;
+    if (itemId === GIFT_ARTICLE_ID && (!Number.isInteger(giftCents) || giftCents < 1 || giftCents > 2147483647)) return false;
+    const price = itemId === GIFT_ARTICLE_ID ? giftCents / 100 : menuItem.price;
     if(kitchenSelectionError(menuItem,selectedOptions))return false;
 
     const itemQuantity = Math.max(1, Math.floor(Number(quantity) || 1));
@@ -2670,7 +2680,7 @@ class Store {
       const newItems = [...table.items];
       
       const existingIdx = newItems.findIndex(i => 
-        !i.clubPromotion && i.id === itemId &&
+        !i.clubPromotion && i.id === itemId && (itemId !== GIFT_ARTICLE_ID || i.price === price) &&
         (i.deferUntilLater === true) === false &&
         Number(i.discountPercent || 0) === 0 &&
         JSON.stringify(i.selectedOptions || []) === JSON.stringify(sortedOptions) &&
@@ -2680,7 +2690,7 @@ class Store {
       if (existingIdx > -1) {
         newItems[existingIdx] = { ...newItems[existingIdx], qty: newItems[existingIdx].qty + itemQuantity };
       } else {
-        newItems.push({ ticketItemId, id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: itemQuantity, selectedOptions: sortedOptions, ...(kitchenSnapshot(menuItem,sortedOptions)?{kitchenSnapshot:kitchenSnapshot(menuItem,sortedOptions)}:{}), deferUntilLater: false, note: itemNote });
+        newItems.push({ ticketItemId, id: menuItem.id, name: menuItem.name, price, qty: itemQuantity, selectedOptions: sortedOptions, ...(kitchenSnapshot(menuItem,sortedOptions)?{kitchenSnapshot:kitchenSnapshot(menuItem,sortedOptions)}:{}), deferUntilLater: false, note: itemNote });
       }
 
       this.state.tables[tableIndex] = {
@@ -2691,7 +2701,7 @@ class Store {
     } else {
       const newItems = [...this.state.directSaleTicket.items];
       const existingIdx = newItems.findIndex(i => 
-        !i.clubPromotion && i.id === itemId &&
+        !i.clubPromotion && i.id === itemId && (itemId !== GIFT_ARTICLE_ID || i.price === price) &&
         (i.deferUntilLater === true) === false &&
         Number(i.discountPercent || 0) === 0 &&
         JSON.stringify(i.selectedOptions || []) === JSON.stringify(sortedOptions) &&
@@ -2701,7 +2711,7 @@ class Store {
       if (existingIdx > -1) {
         newItems[existingIdx] = { ...newItems[existingIdx], qty: newItems[existingIdx].qty + itemQuantity };
       } else {
-        newItems.push({ ticketItemId, id: menuItem.id, name: menuItem.name, price: menuItem.price, qty: itemQuantity, selectedOptions: sortedOptions, ...(kitchenSnapshot(menuItem,sortedOptions)?{kitchenSnapshot:kitchenSnapshot(menuItem,sortedOptions)}:{}), deferUntilLater: false, note: itemNote });
+        newItems.push({ ticketItemId, id: menuItem.id, name: menuItem.name, price, qty: itemQuantity, selectedOptions: sortedOptions, ...(kitchenSnapshot(menuItem,sortedOptions)?{kitchenSnapshot:kitchenSnapshot(menuItem,sortedOptions)}:{}), deferUntilLater: false, note: itemNote });
       }
       this.state.directSaleTicket.items = this.sortTicketItemsForService(newItems);
     }
@@ -2722,7 +2732,7 @@ class Store {
       const target = nextItems[idx];
       const identicalIdx = nextItems.findIndex((item, i) =>
         i !== idx &&
-        !item.clubPromotion && !target.clubPromotion && item.id === target.id &&
+        !item.clubPromotion && !target.clubPromotion && item.id === target.id && (item.id !== GIFT_ARTICLE_ID || item.price === target.price) &&
         (item.deferUntilLater === true) === (target.deferUntilLater === true) &&
         Number(item.discountPercent || 0) === Number(target.discountPercent || 0) &&
         String(item.discountReason || '') === String(target.discountReason || '') &&
@@ -2891,7 +2901,7 @@ class Store {
         const targetId = newItems[idx].id;
         const currentQty = newItems[idx].qty;
         const identicalIdx = newItems.findIndex((item, i) => 
-          i !== idx && !item.clubPromotion && item.id === targetId &&
+          i !== idx && !item.clubPromotion && item.id === targetId && (item.id !== GIFT_ARTICLE_ID || item.price === newItems[idx].price) &&
           Number(item.discountPercent || 0) === Number(newItems[idx].discountPercent || 0) &&
           String(item.discountReason || '') === String(newItems[idx].discountReason || '') &&
           JSON.stringify(item.selectedOptions || []) === JSON.stringify(sortedOptions) &&
@@ -2914,7 +2924,7 @@ class Store {
         const targetId = newItems[idx].id;
         const currentQty = newItems[idx].qty;
         const identicalIdx = newItems.findIndex((item, i) => 
-          i !== idx && !item.clubPromotion && item.id === targetId &&
+          i !== idx && !item.clubPromotion && item.id === targetId && (item.id !== GIFT_ARTICLE_ID || item.price === newItems[idx].price) &&
           Number(item.discountPercent || 0) === Number(newItems[idx].discountPercent || 0) &&
           String(item.discountReason || '') === String(newItems[idx].discountReason || '') &&
           JSON.stringify(item.selectedOptions || []) === JSON.stringify(sortedOptions) &&
@@ -3057,7 +3067,7 @@ class Store {
     sourceItems.forEach(sourceItem => {
       const sortedOptions = [...(sourceItem.selectedOptions || [])].sort((a, b) => a.id.localeCompare(b.id));
       const existingIdx = tableItems.findIndex(i => 
-        !i.clubPromotion && !sourceItem.clubPromotion && i.id === sourceItem.id &&
+        !i.clubPromotion && !sourceItem.clubPromotion && i.id === sourceItem.id && (i.id !== GIFT_ARTICLE_ID || i.price === sourceItem.price) &&
         Number(i.discountPercent || 0) === Number(sourceItem.discountPercent || 0) &&
         String(i.discountReason || '') === String(sourceItem.discountReason || '') &&
         JSON.stringify(i.selectedOptions || []) === JSON.stringify(sortedOptions) &&
@@ -3120,7 +3130,7 @@ class Store {
     sourceItems.forEach(sourceItem => {
       const sortedOptions = [...(sourceItem.selectedOptions || [])].sort((a, b) => a.id.localeCompare(b.id));
       const existingIdx = tableItems.findIndex(i => 
-        !i.clubPromotion && !sourceItem.clubPromotion && i.id === sourceItem.id &&
+        !i.clubPromotion && !sourceItem.clubPromotion && i.id === sourceItem.id && (i.id !== GIFT_ARTICLE_ID || i.price === sourceItem.price) &&
         Number(i.discountPercent || 0) === Number(sourceItem.discountPercent || 0) &&
         String(i.discountReason || '') === String(sourceItem.discountReason || '') &&
         JSON.stringify(i.selectedOptions || []) === JSON.stringify(sortedOptions) &&
@@ -3199,8 +3209,16 @@ class Store {
       return null;
     }
     const checkout = this.kdsCheckout;
+    if (hasGiftArticle(this.getActiveItems()) && (!clubServerEnabled || !this.canUseExternalServices())) {
+      this.state.clubPromotionError = 'Conecta el TPV para emitir la tarjeta regalo.';
+      return null;
+    }
     if (checkout?.pendingTransaction) {
       const transaction = checkout.pendingTransaction;
+      if (hasGiftArticle(transaction.items)) {
+        const settled = await this.settleGiftCheckout(transaction);
+        return this.finishKdsSale(settled);
+      }
       const fiscalData = await this.finalizeOnlineSaleWithRetry(transaction);
       if (!fiscalData?.fiscalNumber) return null;
       transaction.fiscalData = fiscalData;
@@ -3283,7 +3301,7 @@ class Store {
     const dateStr = `${String(dateNow.getDate()).padStart(2, '0')}/${String(dateNow.getMonth() + 1).padStart(2, '0')}/${dateNow.getFullYear()}`;
     const timeStr = `${String(dateNow.getHours()).padStart(2, '0')}:${String(dateNow.getMinutes()).padStart(2, '0')}`;
     
-    const transaction = {
+    let transaction = {
       id: txId,
       ...(checkout ? { kdsCheckout: { tableId: String(checkout.tableId), snapshot: checkoutSnapshot(checkout.items) } } : {}),
       date: `${dateStr}, ${timeStr}`,
@@ -3316,7 +3334,10 @@ class Store {
       ...((options.loyaltyCustomer || (items.some(i=>i.clubPromotion)&&(selectedTable||this.state.directSaleTicket).clubContext?.member)) ? { loyaltyCustomer: { ...(options.loyaltyCustomer || (selectedTable||this.state.directSaleTicket).clubContext.member) } } : {})
     };
 
-    if (this.isEmergencyMode()) {
+    if (hasGiftArticle(transaction.items)) {
+      if (checkout) checkout.pendingTransaction = structuredClone(transaction);
+      transaction = await this.settleGiftCheckout(transaction);
+    } else if (this.isEmergencyMode()) {
       const fiscalData = await createEmergencyFiscalDocument(
         transaction,
         this.state.legal,
@@ -3337,9 +3358,9 @@ class Store {
 
     if (checkout) return this.finishKdsSale(transaction);
 
-    this.state.transactions.unshift(transaction);
-    if (this.canUseExternalServices()) this.publishReceiptTicket(transaction);
-    if (!this.isEmergencyMode()) {
+    if (!transaction.giftOnly) this.state.transactions.unshift(transaction);
+    if (!transaction.giftOnly && this.canUseExternalServices()) this.publishReceiptTicket(transaction);
+    if (!transaction.giftOnly && !this.isEmergencyMode()) {
       this.broadcastSaleChange(transaction);
       this.scheduleSalesRefresh(120, transaction.id);
     }
@@ -3366,11 +3387,21 @@ class Store {
     return transaction;
   }
 
+  async settleGiftCheckout(transaction) {
+    const result = await serverClubAction('finalize_sale', { transaction });
+    if (result?.orderId !== transaction.id || !Array.isArray(result.funding)) throw Error('Revisa la emisión en Transacciones antes de repetir el cobro.');
+    for (const movement of result.funding) this.recordGiftCardIssue(movement);
+    if (!result.retail) return { id: transaction.id, giftOrderId: transaction.id, giftOnly: true };
+    return { ...result.retail, fiscalData: mapFiscalDocument(result.fiscal) };
+  }
+
   async finishKdsSale(transaction) {
-    if (!this.state.transactions.some(sale => sale.id === transaction.id)) this.state.transactions.unshift(transaction);
-    if (this.canUseExternalServices()) await this.publishReceiptTicket(transaction);
-    this.broadcastSaleChange(transaction);
-    this.scheduleSalesRefresh(120, transaction.id);
+    if (!transaction.giftOnly) {
+      if (!this.state.transactions.some(sale => sale.id === transaction.id)) this.state.transactions.unshift(transaction);
+      if (this.canUseExternalServices()) await this.publishReceiptTicket(transaction);
+      this.broadcastSaleChange(transaction);
+      this.scheduleSalesRefresh(120, transaction.id);
+    }
     this.state.selectedTableId = null;
     // Server closure and fiscalization are atomic. Never upload the KDS snapshot.
     await this.refreshSharedStateFromSupabase({ silent: true });
@@ -3434,7 +3465,7 @@ class Store {
     const cleanPercent = Math.min(100, Math.max(0, Number(percent) || 0));
     const cleanReason = cleanPercent === 100 ? 'Invitación' : String(reason || 'Descuento').trim();
     const updateItems = (items = []) => items.map(item => {
-      if (!selectedIds.has(item.ticketItemId)) return item;
+      if (!selectedIds.has(item.ticketItemId) || (item.id === GIFT_ARTICLE_ID && cleanPercent > 0)) return item;
       if (cleanPercent <= 0) {
         const { discountPercent, discountReason, ...rest } = item;
         return rest;

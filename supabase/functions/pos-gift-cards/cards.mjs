@@ -7,8 +7,19 @@ export async function giftCardOperation(db, staff, input) {
   if (input.action === 'report') {
     const from = Date.parse(input.from), to = Date.parse(input.to);
     if (!Number.isFinite(to - from) || to <= from || to - from > 32 * 86400000) throw Error('Período de cierre no válido.');
-    return (await db.query(`select id,cents,tender,created_at from tpv_bridge_private.pos_gift_card_issues
-      where created_at >= $1 and created_at < $2 order by created_at,id`, [new Date(from).toISOString(), new Date(to).toISOString()])).rows;
+    return (await db.query(`select id,cents,tender,created_at,null::text order_id,0 tip_cents from tpv_bridge_private.pos_gift_card_issues
+      where order_id is null and created_at >= $1 and created_at < $2
+      union all select p.id,p.cents,p.tender,p.created_at,
+        case when o.staff_id=$3 or $4 then p.order_id end,p.tip_cents from tpv_bridge_private.gift_order_payments p
+        join tpv_bridge_private.gift_orders o on o.id=p.order_id where p.created_at >= $1 and p.created_at < $2
+      order by created_at,id`, [new Date(from).toISOString(), new Date(to).toISOString(), staff.employeeId, staff.role === 'admin'])).rows;
+  }
+  if (input.action === 'sale_cards') {
+    const { rows } = await db.query(`select c.code,i.cents,i.created_at as "createdAt" from tpv_bridge_private.pos_gift_card_issues i
+      join tpv_bridge_private.pos_gift_cards c using(id)
+      where i.order_id=$1 and (c.staff_id=$2 or $3) order by i.line_id,i.unit`, [input.orderId, staff.employeeId, staff.role === 'admin']);
+    if (!rows.length) throw Error('Entra con el PIN de quien cobró la tarjeta o de un encargado.');
+    return rows;
   }
   if (input.action === 'issue') {
     const { requestId, cents, tender } = input;

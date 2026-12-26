@@ -10,6 +10,8 @@ import {allocateCartDiscount,cartPromotionPart} from '../../../src/clubCartPromo
 import {promotionSnapshot,promotionDiscount} from '../../../src/clubPromotionMath.js';
 import {getCustomerInvoice,issueCustomerInvoice} from './customer-invoices.mjs';
 import {invoiceDirectory} from './invoice-directory.mjs';
+import {hasGiftArticle} from '../../../src/giftArticle.js';
+import {finalizeGiftOrder} from './gift-checkout.mjs';
 const stable=v=>JSON.stringify(v&&typeof v==='object'?Array.isArray(v)?v.map(x=>JSON.parse(stable(x))):Object.fromEntries(Object.keys(v).sort().map(k=>[k,JSON.parse(stable(v[k]))])):v);
 const hash=v=>createHash('sha256').update(stable(v)).digest('hex');
 const amount=v=>{const n=Number(v),c=Math.round(n*100);if(!Number.isFinite(n)||c<0||!Number.isSafeInteger(c)||Math.abs(n*100-c)>0.00001)throw Error('Importe no válido.');return c;};
@@ -117,9 +119,12 @@ export function createTpvBridge({db,send,sourceProject,loadCatalog,finalizeFisca
   const op=await enqueue(tx,context,delivered?'redemption.commit':'redemption.release',payload);
   await tx.query('update tpv_bridge_private.applications set state=$2,delivery_id=$3,resolution_operation=$4 where id=$1',[row.id,target,deliveryId,op.id]);return op.id;
  }
- async function finalize(context,transaction){
+ async function finalize(context,transaction,connection=null){
   if(!transaction?.id||!Array.isArray(transaction.items)||!transaction.items.length)throw Error('Falta la cuenta.');
   const input=JSON.parse(JSON.stringify(transaction));input.staff={id:context.employeeId,name:context.name,role:context.role};
+  if(input.type!=='refund' && hasGiftArticle(input.items)){
+   return finalizeGiftOrder(db,context,input,saleFingerprint(input),(tx,retail)=>finalize(context,retail,tx));
+  }
   if(input.type==='refund')return db.transaction(async tx=>{
    await tx.query('select pg_advisory_xact_lock(hashtext($1))',[`club-refund:${input.parentId}`]);
    const prior=(await tx.query('select payload from public.sales where id=$1',[input.id])).rows[0];
@@ -143,7 +148,7 @@ export function createTpvBridge({db,send,sourceProject,loadCatalog,finalizeFisca
    if(!Number.isInteger(discount)||discount<0||discount>gross||amount(item.total)!==gross-discount)throw Error('El importe de la línea no coincide.');net+=gross-discount;
   }
   if(net!==amount(input.total))throw Error('El total de la cuenta no coincide.');
-  return db.transaction(async tx=>{
+  const writeSale=async tx=>{
    await tx.query("select pg_advisory_xact_lock(hashtext($1))",[`club-sale:${input.id}`]);
    const old=(await tx.query('select * from tpv_bridge_private.completed_sales where sale_id=$1',[input.id])).rows[0];
    if(old){if(old.fingerprint!==fingerprint)throw Error('La venta ya se cerró con otros datos.');return finalizeFiscal(tx,input);}
@@ -168,7 +173,8 @@ export function createTpvBridge({db,send,sourceProject,loadCatalog,finalizeFisca
    let award=null;
    if(input.loyaltyCustomer){const op=await enqueue(tx,context,'award.purchase',{sale_id:input.id,member_id:input.loyaltyCustomer.id,amount:net,expected_version:0});award=op.id;}
    await tx.query('insert into tpv_bridge_private.completed_sales values($1,$2,$3,$4)',[input.id,JSON.stringify(context),fingerprint,award]);return fiscal;
-  });
+  };
+  return connection ? writeSale(connection) : db.transaction(writeSale);
  }
  async function clear(context,p,prepare=false){
   if(!p.id||!Array.isArray(p.promotions)||!Number.isInteger(p.amount)||p.amount<0)throw Error('Vaciado no válido.');
