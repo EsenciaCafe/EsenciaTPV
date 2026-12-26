@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
+    "build:gift": "vite build --config gift-client/vite.config.js",
     "preview": "vite preview",
     "test": "node --test"
   },

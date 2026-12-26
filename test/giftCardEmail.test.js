@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { giftMailOperation } from '../supabase/functions/gift-card-email/delivery.mjs';
+import { giftMailOperation,openGift } from '../supabase/functions/gift-card-email/delivery.mjs';
 import { GIFT_SENDER, giftCardMessage } from '../src/giftCardEmail.js';
 
 test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío explícito', async () => {
@@ -10,7 +10,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
   const code = 'ES-0123-4567-89AB-CDEF-0123', cardId = crypto.randomUUID();
   const staff = { employeeId: 'ana', role: 'cashier' }, admin = { ...staff, role: 'admin' };
   const to = 'cliente@example.test';
-  const request = { action:'send', code, orderId:'TX-test', to, requestId:crypto.randomUUID() };
+  const request = { action:'send', code, orderId:'TX-test', to, requestId:crypto.randomUUID(),design:'fiesta',dedication:'¡Felicidades! <img src=x>' };
   const messages = [];
   let fault;
   const mailer = {
@@ -29,6 +29,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     await db.exec(await readFile(migration, 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226220651_gift_card_email_recipient.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226223009_gift_card_designs.sql', import.meta.url), 'utf8'));
     await db.query("insert into tpv_bridge_private.pos_gift_card_issues values ($1,2500,'TX-test')",[cardId]);
     await db.query("insert into tpv_bridge_private.pos_gift_cards values ($1,$2,'ana',1700)",[cardId,code]);
     await assert.rejects(run(request),/Falta conectar/);
@@ -39,6 +40,8 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.deepEqual(await run({action:'status'},admin),{connected:true});
     await assert.rejects(run({...request,to:'test@example.test\r\nBcc: spam@example.test'}),/destinatario/);
     await assert.rejects(run({...request,orderId:'otra venta'}),/PIN/);
+    await assert.rejects(run({...request,design:'constructor'}),/diseño/);
+    await assert.rejects(run({...request,dedication:'a'.repeat(181)}),/dedicatoria/);
     await assert.rejects(run(request,{employeeId:'otra',role:'cashier'}),/PIN/);
     const [a,b] = await Promise.all([run(request),run({...request,requestId:crypto.randomUUID()})]);
     assert.equal(messages.length,1);
@@ -46,6 +49,14 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.equal(sent.state,'sent');
     assert.equal(a.attemptId,b.attemptId);
     const msg = giftCardMessage(messages[0].card);
+    const token=messages[0].card.viewToken;
+    assert.ok(msg.html.includes('https://esenciacafe.es/tarjetas-regalo/mi-tarjeta/#'+token));
+    assert.ok(msg.html.includes('&lt;img src=x&gt;') && !msg.html.includes('<img src=x>'));
+    assert.notEqual(token,sent.attemptId);
+    assert.ok(!JSON.stringify(sent).includes(token));
+    await assert.rejects(openGift(db,request.requestId),/enlace/);
+    await assert.rejects(openGift(db,'incorrecto'),/enlace/);
+    assert.deepEqual(await openGift(db,token), {state:'active',code,cents:2500,balance:1700,design:'fiesta',dedication:request.dedication});
     assert.equal(messages[0].to,to);
     assert.equal(GIFT_SENDER,'esenciacafe.galletas@gmail.com');
     assert.ok(msg.text.includes(code) && msg.text.includes('25,00') && msg.html.includes('cid:tarjeta-regalo'));
@@ -63,6 +74,8 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     fault = Object.assign(Error(),{definiteFailure:true});
     const failed = {...request,to:'tres@example.test',requestId:crypto.randomUUID()};
     assert.equal((await run(failed)).state,'failed');
+    const failedToken = (await db.query('select view_token from tpv_bridge_private.gift_card_email_attempts where id=$1',[failed.requestId])).rows[0].view_token;
+    await assert.rejects(openGift(db,failedToken),/enlace/);
     fault = null;
     assert.equal((await run({...failed,requestId:crypto.randomUUID()})).state,'sent');
     const repeat = {action:'send_from_register',cardId,to,requestId:crypto.randomUUID()};
@@ -74,7 +87,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     const existing = await run(repeat,owner);
     assert.equal(existing.alreadySent,true);
     assert.equal(messages.length,before);
-    const confirmed = {...repeat,repeatOf:existing.attemptId};
+    const confirmed = {...repeat,repeatOf:existing.attemptId,design:'jardin'};
     const resent = await run(confirmed,owner);
     assert.ok(resent.createdAt);
     assert.equal(resent.state,'sent');
@@ -82,13 +95,17 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.equal((await run({...confirmed,requestId:crypto.randomUUID()},owner)).alreadySent,true);
     assert.equal(messages.length,before+1);
     assert.equal(messages.at(-1).card.code,code);
+    assert.equal(messages.at(-1).card.design,'jardin');
+    assert.notEqual(messages.at(-1).card.viewToken,token);
     assert.equal(messages.at(-1).to,to);
     assert.equal((await db.query('select balance from tpv_bridge_private.pos_gift_cards')).rows[0].balance,1700);
     await db.query('update tpv_bridge_private.pos_gift_cards set balance=0');
+    assert.deepEqual(await openGift(db,token),{state:'spent'});
     await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/agotada/);
     await db.query("insert into tpv_bridge_private.pos_gift_card_voids(card_id,voided_cents,staff_id,terminal_id,reason) values ($1,1700,'ana','barra','test')",[cardId]);
     await assert.rejects(run({...request,requestId:crypto.randomUUID()},admin),/anulada/);
     await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/anulada/);
+    assert.deepEqual(await openGift(db,token),{state:'voided'});
     assert.equal(messages.length,before+1);
   } finally { await db.close(); }
 });

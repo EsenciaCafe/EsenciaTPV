@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tpv-cache-v112-gift-recipients';
+const CACHE_NAME = 'tpv-cache-v113-gift-designs';
 const BASE_URL = new URL('./', self.location.href);
 const BUILD_ASSETS = /* __PRECACHE_ASSETS__ */ [];
 const ASSETS = [

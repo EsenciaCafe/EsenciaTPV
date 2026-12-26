@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#fcf7ed">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src https://tbqvypdxcgeofsmiqmuo.supabase.co; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Tu tarjeta regalo · Esencia Café</title>
+  <link rel="icon" type="image/png" href="../public/brand/esencia-logo-transparent.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header><a href="https://esenciacafe.es/" aria-label="Esencia Café"><img alt="Esencia · Mini Pancakes & Coffee" src="../public/brand/esencia-logo-transparent.png"></a></header>
+  <main>
+    <p id="loading" role="status">Abriendo tu tarjeta…</p>
+    <button id="retry" hidden>Volver a intentar</button>
+    <article hidden>
+      <div class="art"><div id="preview"></div></div>
+      <section>
+        <p class="eyebrow">Esencia Café &nbsp; / &nbsp; Las Galletas</p>
+        <h1></h1>
+        <blockquote hidden></blockquote>
+        <div id="example" hidden>
+          <p>Elige tu favorita y dinos su nombre en barra. Tú decides el importe y la dedicatoria. Nosotros la enviamos por correo.</p>
+          <p class="hint">Este ejemplo de 25 € no tiene saldo ni se puede canjear.</p>
+          <a class="action" href="https://maps.app.goo.gl/MLx2NdXCA6LpRxgu6">Cómo llegar a Esencia</a>
+        </div>
+        <div id="real" hidden>
+          <div class="balance"><span>Saldo disponible</span><strong></strong><button id="refresh" aria-label="Actualizar saldo" title="Actualizar saldo">↻</button></div>
+          <p id="info" role="status"></p>
+          <p>Enseña tu tarjeta al pagar. Si te queda saldo, puedes usarlo otro día.</p>
+          <a id="save" class="action" download="Tarjeta-Esencia.jpg">Guardar tarjeta</a>
+          <button id="zoom">Ampliar el QR</button>
+          <details><summary>Guardar en el móvil</summary>
+            <p><b>iPhone</b> · Mantén pulsada la tarjeta y elige «Guardar en Fotos». También puedes descargarla en Archivos.</p>
+            <p><b>Android</b> · Descarga la tarjeta. En Google Wallet, pulsa «Añadir a Wallet», elige «Otros» o «Foto» si aparece, selecciona la imagen y comprueba el QR antes de guardarla.</p>
+            <p>La imagen conserva el importe inicial. Vuelve a este enlace para consultar el saldo actual.</p>
+          </details>
+          <p class="hint">Guarda el enlace y la tarjeta solo para ti. Quien tenga el código podrá utilizar el saldo.</p>
+        </div>
+      </section>
+    </article>
+  </main>
+  <footer><span>Las Galletas · Tenerife</span><a href="https://menu.esenciacafe.es/">La carta ↗</a></footer>
+  <dialog aria-label="Código de canje"><canvas></canvas><code></code><button id="close">Cerrar</button></dialog>
+  <script type="module" src="./client.js"></script>
+</body>
+</html>

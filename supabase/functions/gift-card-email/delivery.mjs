@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { validGiftStyle } from '../../../src/giftDesign.js';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const secretName = 'esencia_gift_card_gmail';
@@ -8,7 +9,23 @@ export class MailNotice extends Error {}
 
 function deliveryStatus(row) {
   const stale = row.state === 'sending' && Date.now() - new Date(row.created_at).getTime() > 120000;
-  return { state: stale ? 'unknown' : row.state, attemptId: row.id, createdAt: row.created_at };
+  return { state: stale ? 'unknown' : row.state, attemptId: row.id, createdAt: row.created_at,
+    design: row.design, dedication: row.dedication };
+}
+
+// Only possession of the private link grants access to this single card.
+export async function openGift(db, token) {
+  if (typeof token !== 'string' || !uuid.test(token)) throw new MailNotice('El enlace de la tarjeta no es válido.');
+  const { rows:[card] } = await db.query(`select a.design,a.dedication,i.cents,c.balance,c.code,v.card_id as voided
+    from tpv_bridge_private.gift_card_email_attempts a
+    join tpv_bridge_private.pos_gift_cards c on c.id=a.card_id
+    join tpv_bridge_private.pos_gift_card_issues i on i.id=c.id
+    left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
+    where a.view_token=$1 and a.state in ('sent','sending','unknown')`,[token]);
+  if (!card) throw new MailNotice('El enlace de la tarjeta no es válido.');
+  if (card.voided) return {state:'voided'};
+  if (card.balance <= 0) return {state:'spent'};
+  return {state:'active',design:card.design,dedication:card.dedication,cents:card.cents,balance:card.balance,code:card.code};
 }
 
 export async function giftMailOperation(db, staff, input, mailer) {
@@ -35,6 +52,9 @@ export async function giftMailOperation(db, staff, input, mailer) {
   if (fromRegister && !uuid.test(input.cardId)) throw new MailNotice('Vuelve a seleccionar la tarjeta.');
   if (!fromRegister && input.action !== 'send') throw new MailNotice('Operación no disponible.');
   const email = String(input.to || '').trim();
+  const design = input.design ?? 'isla';
+  const dedication = String(input.dedication ?? '').trim().replace(/\r\n?/g,'\n');
+  if (!validGiftStyle(design) || dedication.length>180) throw new MailNotice('Revisa el diseño y la dedicatoria de la tarjeta.');
   if (email.length > 254 || !validEmail.test(email) || email.split('@')[0].length > 64) throw new MailNotice('Revisa el correo del destinatario.');
   if (!uuid.test(input.requestId)) throw new MailNotice('Falta la referencia del envío.');
   const recipientKey = createHash('sha256').update(email.toLowerCase()).digest('hex');
@@ -64,9 +84,11 @@ export async function giftMailOperation(db, staff, input, mailer) {
     }
     const secret = (await tx.query('select decrypted_secret from vault.decrypted_secrets where name=$1', [secretName])).rows[0];
     if (!secret) throw new MailNotice('Falta conectar Gmail en Ajustes → Correo de tarjetas regalo.');
-    const attempt = (await tx.query(`insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state,recipient_email)
-      values ($1,$2,$3,$4,'sending',$5) returning created_at`, [input.requestId,card.id,recipientKey,staff.employeeId,email])).rows[0];
-    return { password: secret.decrypted_secret, card, createdAt:attempt.created_at };
+    const attempt = (await tx.query(`insert into tpv_bridge_private.gift_card_email_attempts
+      (id,card_id,recipient_key,staff_id,state,recipient_email,design,dedication,view_token)
+      values ($1,$2,$3,$4,'sending',$5,$6,$7,gen_random_uuid()) returning created_at,view_token`,
+      [input.requestId,card.id,recipientKey,staff.employeeId,email,design,dedication])).rows[0];
+    return { password: secret.decrypted_secret, card:{...card,design,dedication,viewToken:attempt.view_token}, createdAt:attempt.created_at };
   });
   if (reservation.status) return reservation.status;
   let state;
@@ -78,5 +100,5 @@ export async function giftMailOperation(db, staff, input, mailer) {
     state = error.definiteFailure ? 'failed' : 'unknown';
   }
   await db.query('update tpv_bridge_private.gift_card_email_attempts set state=$2 where id=$1', [input.requestId,state]);
-  return { state, attemptId: input.requestId, createdAt:reservation.createdAt };
+  return { state, attemptId: input.requestId, createdAt:reservation.createdAt,design,dedication };
 }

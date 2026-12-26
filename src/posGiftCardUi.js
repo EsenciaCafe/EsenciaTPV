@@ -1,4 +1,6 @@
-import QRCode from 'qrcode';
+import { validGiftStyle } from './giftDesign.js';
+import { mountDesigns } from './giftPreview.js';
+import './giftPreview.css';
 import { GIFT_SENDER } from './giftCardEmail.js';
 import './posGiftCard.css';
 
@@ -33,17 +35,28 @@ export function selectGiftAmount(onAdd) {
   };
 }
 
-export function recipientForm(card, send) {
+export function recipientForm(card, send, paper = null) {
   const form = document.createElement('form');
   form.className = 'gift-email-form';
   form.autocomplete = 'off';
-  form.innerHTML = `<label>Correo del destinatario<input name="recipient" class="editor-form-input"
+  form.innerHTML = `<fieldset class="gift-options"><legend>Elige el diseño</legend></fieldset>
+    <label>Correo del destinatario<input name="recipient" class="editor-form-input"
     type="email" placeholder="nombre@ejemplo.com" maxlength="254" inputmode="email" autocapitalize="none" spellcheck="false" required></label>
+    <label>Dedicatoria (opcional)<textarea name="dedication" maxlength="180" rows="2" placeholder="Para ese desayuno que tenemos pendiente…"></textarea></label>
     <button class="btn btn-primary" type="submit">Enviar por correo</button><p role="status" aria-live="polite"></p>`;
-  const recipient = form.elements.recipient, button = form.querySelector('button'), status = form.querySelector('[role=status]');
+  const recipient = form.elements.recipient, button = form.querySelector('[type=submit]'), status = form.querySelector('[role=status]');
   const history = card.deliveries || [];
   const sent = history.find(entry => entry.state === 'sent' && entry.recipient);
-  let requestId, repeatOf;
+  const options = form.querySelector('fieldset'), note = form.elements.dedication;
+  let requestId, repeatOf, design;
+  const previousStyle = sent?.design || history[0]?.design || card.design;
+  const preview = mountDesigns(options, {
+    style:validGiftStyle(previousStyle) ? previousStyle : 'isla',
+    cents:card.cents, code:card.code,
+    onChange:key=>{design=key;}
+  });
+  if (paper) paper.prepend(preview.picture);
+  note.value=sent?.dedication || '';
   const selectRecipient = () => {
     requestId = repeatOf = undefined;
     status.textContent = '';
@@ -69,11 +82,11 @@ export function recipientForm(card, send) {
     event.preventDefault();
     if (button.disabled) return;
     const to = recipient.value.trim();
-    button.disabled = recipient.disabled = true;
+    button.disabled = recipient.disabled = options.disabled = note.disabled = true;
     status.textContent = 'Consultando el envío…';
     requestId ||= crypto.randomUUID();
     try {
-      const result = await send({ code: card.code, to, requestId, repeatOf });
+      const result = await send({ code: card.code, to, requestId, repeatOf, design, dedication:note.value.trim() });
       if (result.state === 'sent' || result.state === 'unknown') {
         status.textContent = result.state === 'sent'
           ? (result.alreadySent ? `Ya se había enviado a ${to}. No se ha duplicado el envío.` : `Enviada a ${to}.`)
@@ -93,7 +106,7 @@ export function recipientForm(card, send) {
       status.textContent = error instanceof TypeError || error.name === 'TimeoutError'
         ? 'Se perdió la conexión. Consulta el envío con la misma dirección.' : error.message;
       button.textContent = 'Volver a intentar';
-    } finally { button.disabled = recipient.disabled = false; }
+    } finally { button.disabled = recipient.disabled = options.disabled = note.disabled = false; }
   };
   return form;
 }
@@ -114,15 +127,13 @@ export async function showGiftReceipt(load, send) {
       for (const card of cards) {
         const paper = document.createElement('div');
         paper.className = 'gift-paper';
-        paper.innerHTML = '<b>Esencia Café</b><span>Tarjeta regalo</span><strong></strong><canvas aria-hidden="true"></canvas><code></code><small>Presenta este código al pagar en Esencia.</small>';
+        paper.innerHTML = '<strong></strong><code></code>';
         paper.querySelector('strong').textContent = formatGiftMoney(card.cents);
         paper.querySelector('code').textContent = card.code;
         const group = document.createElement('div');
         group.className = 'gift-delivery';
-        group.append(paper, recipientForm(card, send));
+        group.append(paper, recipientForm(card, send, paper));
         get('[data-cards]').append(group);
-        try { await QRCode.toCanvas(paper.querySelector('canvas'), card.code, { width: 160, margin: 3 }); }
-        catch { paper.querySelector('canvas').hidden = true; }
       }
       get('h2').textContent = cards.length === 1 ? 'Tarjeta emitida' : 'Tarjetas emitidas';
       get('[role=status]').textContent = '';

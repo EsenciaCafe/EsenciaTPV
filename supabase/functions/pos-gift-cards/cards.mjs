@@ -28,6 +28,7 @@ async function listCards(db, { filter = 'all', search = '', page = 0 }) {
   select *, count(*) over() as matches, sum(balance) over() as outstanding,
     coalesce((select jsonb_agg(jsonb_build_object(
       'attemptId',a.id, 'recipient',a.recipient_email, 'createdAt',a.created_at,
+      'design',a.design,'dedication',a.dedication,
       'state',case when a.state='sending' and a.created_at <= now() - interval '2 minutes'
         then 'unknown' else a.state end
     ) order by a.created_at desc,a.id desc)
@@ -85,7 +86,9 @@ export async function giftCardOperation(db, staff, input) {
       order by created_at,id`, [new Date(from).toISOString(), new Date(to).toISOString(), staff.employeeId, staff.role === 'admin'])).rows;
   }
   if (input.action === 'sale_cards') {
-    const { rows } = await db.query(`select case when v.card_id is null then c.code end as code,i.cents,i.created_at as "createdAt" from tpv_bridge_private.pos_gift_card_issues i
+    const { rows } = await db.query(`select case when v.card_id is null then c.code end as code,i.cents,i.created_at as "createdAt",
+      (select a.design from tpv_bridge_private.gift_card_email_attempts a where a.card_id=c.id and a.state='sent'
+        order by a.created_at desc limit 1) as design from tpv_bridge_private.pos_gift_card_issues i
       join tpv_bridge_private.pos_gift_cards c using(id)
       left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
       where i.order_id=$1 and (c.staff_id=$2 or $3) order by i.line_id,i.unit`, [input.orderId, staff.employeeId, staff.role === 'admin']);

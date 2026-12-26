@@ -132,12 +132,13 @@ export function showGiftRegister(call) {
     get('details').open = !card.balance || !!card.voidedAt;
     showDeliveryHistory(card);
     if (!card.balance || card.voidedAt) return;
-    send.append(recipientForm(card, async ({to,requestId,repeatOf}) => {
+    send.append(recipientForm(card, async ({to,requestId,repeatOf,design,dedication}) => {
       busy = back.disabled = get('[data-start]').disabled = true;
       try {
-        const result = await call({action:'send_from_register',cardId:card.id,to,requestId,repeatOf});
+        const result = await call({action:'send_from_register',cardId:card.id,to,requestId,repeatOf,design,dedication});
         if (dialog.open && result.createdAt) {
-          const entry = {recipient:to,attemptId:result.attemptId,createdAt:result.createdAt,state:result.state};
+          const entry = {recipient:to,attemptId:result.attemptId,createdAt:result.createdAt,state:result.state,
+            design:result.design, dedication:result.dedication};
           const index = card.deliveries.findIndex(item => item.attemptId === result.attemptId);
           if (index >= 0) card.deliveries[index] = entry;
           else card.deliveries.unshift(entry);

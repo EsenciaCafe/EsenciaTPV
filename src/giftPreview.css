@@ -1,0 +1,15 @@
+.gift-front { display:block; width:100%; height:auto; aspect-ratio:8/5; border-radius:4% / 6.4%; box-shadow:0 6px 16px #281a101c; }
+.gift-choices { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.gift-choices button {
+  display:grid; gap:6px; padding:0; font:600 clamp(.66rem,2.85vw,.8rem)/1.35 var(--font-family, sans-serif);
+  cursor:pointer; color:inherit; background:none; border:none; min-width:0;
+}
+.gift-choices button span {
+  position:relative; display:block; aspect-ratio:1.55; width:100%; border-radius:8px;
+  background-color:#ecdfcd; background-position:95% 38%; background-size:165%; box-shadow:inset 0 0 0 1px #32180b20;
+}
+.gift-choices [aria-pressed=true] span { outline:2px solid currentColor; outline-offset:2px; }
+.gift-choices [aria-pressed=true] span:after {
+  position:absolute; bottom:4px; left:4px; content:'✓'; width:19px; height:19px; background:#fff;
+  color:#182920; border-radius:50%; font:700 13px/19px system-ui; text-align:center;
+}

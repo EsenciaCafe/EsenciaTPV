@@ -12,11 +12,15 @@
 .gift-sale p { margin: 0; line-height: 1.45; }
 .gift-sale [role=status]:not(:empty) { margin-top: 12px; }
 .gift-sale [hidden] { display: none; }
-.gift-paper { padding: 20px; margin: 0; justify-items: center; text-align: center; background: #fffaf0; color: #38281e; border: 1px solid #d5c6ae; border-radius: 6px; gap: 8px; }
-.gift-paper b { font: italic 1.7rem Georgia, serif; }
-.gift-paper strong { font-size: 2rem; }
-.gift-paper code { font-size: .95rem; overflow-wrap: anywhere; }
-.gift-paper canvas { width: min(160px, 100%); height: auto; }
+.gift-paper { margin: 0; align-items: center; grid-template-columns: auto 1fr; gap: 10px; }
+.gift-paper strong { font-size: 1rem; }
+.gift-paper code { font-size: .82rem; overflow-wrap: anywhere; text-align: right; }
+.gift-paper img { grid-column: 1/-1; }
+.gift-delivery, .gift-sale section, .gift-email-form { min-width: 0; grid-template-columns:minmax(0,1fr); }
+.gift-email-form textarea { padding:10px 12px; font:inherit; font-weight:400; width:100%; min-height:64px; resize:vertical; color:var(--text-main); background:var(--bg-item); border-radius:8px; border:1px solid var(--border-color); }
+.gift-options { margin:0; border:0; padding:0; min-width:0; }
+.gift-options legend { margin-bottom:8px; font-weight:600; }
+.gift-options .gift-front { margin-bottom:12px; }
 .gift-sale [data-print], .gift-sale [data-retry] { width: 100%; margin-top: 14px; }
 .gift-email-form { margin-top: 12px; }
 .gift-email-form input { width: 100%; box-sizing: border-box; }

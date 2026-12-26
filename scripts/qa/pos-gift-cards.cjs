@@ -15,7 +15,7 @@ async page => {
     {id:'spent',ending:'6BE2-881A',cents:1000,balance:0,discount:0},
     {id:'void',ending:'8EEF-B003',cents:2500,balance:0,discount:100,voidedAt:'2026-12-19T13:02:00Z',voidedCents:2500}
   ].map((card,i)=>({createdAt:'2026-12-'+(22-i)+'T12:15:05Z',voidedCents:0,...card}));
-  const firstDelivery = {recipient:sentTo,state:'sent',createdAt:'2026-12-22T13:00:00Z',attemptId:'previous'};
+  const firstDelivery = {recipient:sentTo,state:'sent',createdAt:'2026-12-22T13:00:00Z',attemptId:'previous',design:'cafe',dedication:'Un café para dos'};
   cards[0].deliveries = [firstDelivery];
   cards[2].deliveries = [
     {...firstDelivery,recipient:'invitada@example.test',attemptId:'failed',state:'failed'},
@@ -40,11 +40,11 @@ async page => {
       } else if (input.action === 'status') data = { connected:senderConfigured };
       else if (input.action === 'send') {
         mailRequests.push(input);
-        if (input.to !== sentTo || input.code !== code || input.orderId !== giftOrder.id) throw Error('Tarjeta o destinatario incorrectos');
+        if (input.to !== sentTo || input.code !== code || input.orderId !== giftOrder.id || input.design!=='fiesta' || input.dedication!=='Feliz día') throw Error('Tarjeta o destinatario incorrectos');
         if (mailRequests.length === 1) return route.abort('failed');
         data = { state:'sent',attemptId:input.requestId };
       } else if (input.action === 'send_from_register') {
-        if (input.cardId!=='test' || input.code || input.repeatOf!=='previous' || input.to!==sentTo || !input.requestId) throw Error('Reenvío incorrecto');
+        if (input.cardId!=='test' || input.code || input.repeatOf!=='previous' || input.to!==sentTo || !input.requestId || input.design!=='jardin' || input.dedication!=='Un café para dos') throw Error('Reenvío incorrecto');
         registerMails++;
         data = {state:'sent',attemptId:input.requestId,createdAt:'2026-12-26T14:00:00Z'};
         cards[0].deliveries.unshift({...data,recipient:input.to});
@@ -137,6 +137,10 @@ async page => {
   await dialog.getByRole('button',{name:'Volver a consultar'}).click();
   await dialog.locator('code').getByText(code).waitFor();
   await dialog.getByLabel('Correo del destinatario').fill(sentTo);
+  await dialog.getByRole('button',{name:'Cumpleaños'}).click();
+  await dialog.getByLabel('Dedicatoria (opcional)').fill('Feliz día');
+  await dialog.locator('.gift-front[alt*="Cumpleaños"][src]').waitFor();
+  await page.screenshot({path:'output/playwright/gift-composer.png',animations:'disabled'});
   await dialog.getByRole('button',{name:'Enviar por correo'}).click();
   await dialog.getByRole('button',{name:'Volver a intentar'}).click();
   await dialog.getByText('Enviada a '+sentTo+'.').waitFor();
@@ -239,6 +243,8 @@ async page => {
   await register.getByText('7,00 €',{exact:true}).waitFor();
   if (await register.getByLabel('Correo del destinatario').inputValue()!==sentTo || registerMails) throw Error('Se envió antes de confirmar o sin destinatario');
   await register.getByText('Historial de envíos (1)').click();
+  if (await register.locator('.gift-choices [aria-pressed=true]').textContent()!=='Café') throw Error('No se conservó el diseño anterior');
+  await register.getByRole('button',{name:'Azahar'}).click();
   await page.screenshot({path:'output/playwright/gift-register-mail.png',animations:'disabled'});
   await register.getByRole('button',{name:'Reenviar por correo'}).click();
   await register.getByText('Enviada a '+sentTo+'.',{exact:true}).waitFor();

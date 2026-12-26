@@ -23,6 +23,7 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     await db.exec(await readFile(new URL('../supabase/migrations/20261226211701_pos_gift_card_email.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226220651_gift_card_email_recipient.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226223009_gift_card_designs.sql', import.meta.url), 'utf8'));
     const card = await call(issue);
     assert.equal((await call(issue)).code, card.code);
     assert.equal(normalizeGiftCode(card.code.toLowerCase().replaceAll('-', ' ')), card.code);
@@ -199,6 +200,7 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     assert.equal(addressBook.cards[0].id,entry.id);
     assert.deepEqual(addressBook.cards[0].deliveries.map(d=>[d.state,d.recipient]),[['failed','otra@example.test'],['sent','Ana@example.test']]);
     assert.ok(!JSON.stringify(addressBook).includes('recipient_key'));
+    assert.ok(!JSON.stringify(addressBook).includes('view_token'));
     assert.ok(!(await call({action:'sale_cards',orderId:invitation.id})).some(c=>c.deliveries));
     assert.equal((await list({search:freeCards[1].code})).cards[0].deliveries.length,0);
     const debit = async saleId => ({method:'Tarjeta Regalo',provider:'Esencia',amount:3,externalRef:
