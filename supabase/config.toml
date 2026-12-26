@@ -7,3 +7,6 @@ verify_jwt = false
 # PIN + terminal session and signed Ed25519 requests are verified inside these functions.
 [functions.club-tpv]
 verify_jwt = false
+
+[functions.pos-gift-cards]
+verify_jwt = false

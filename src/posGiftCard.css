@@ -1,0 +1,25 @@
+.gift-sale {
+  box-sizing: border-box; width: min(430px, 94vw); margin: auto; max-height: 92dvh; overflow-y: auto;
+  padding: 22px; background: var(--bg-panel); color: var(--text-main);
+  font: inherit; border: 1px solid var(--border-color); border-radius: var(--border-radius-md);
+}
+.gift-sale::backdrop { background: rgb(0 0 0 / 65%); }
+.gift-sale header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gift-sale h2 { margin: 0; font-size: 1.24rem; }
+.gift-sale form, .gift-sale section, .gift-paper { display: grid; gap: 14px; margin-top: 16px; }
+.gift-sale label { display: grid; gap: 5px; font-weight: 600; }
+.gift-sale .btn { min-height: 44px; }
+.gift-sale p { margin: 0; line-height: 1.45; }
+.gift-sale [role=status]:not(:empty) { margin-top: 12px; }
+.gift-sale [hidden] { display: none; }
+.gift-paper { padding: 20px; margin: 0; justify-items: center; text-align: center; background: #fffaf0; color: #38281e; border: 1px solid #d5c6ae; border-radius: 6px; gap: 8px; }
+.gift-paper b { font: italic 1.7rem Georgia, serif; }
+.gift-paper strong { font-size: 2rem; }
+.gift-paper code { font-size: .95rem; overflow-wrap: anywhere; }
+.gift-paper canvas { width: min(160px, 100%); height: auto; }
+@media print {
+  body:has(.gift-sale[open]) > :not(.gift-sale), .gift-sale header, .gift-sale button, .gift-sale [role=status] { display: none !important; }
+  body:has(.gift-sale[open]), .gift-sale[open] { position: static; height: auto; max-height: none; overflow: visible; width: auto; margin: 0; padding: 0; border: 0; background: white; }
+  .gift-sale::backdrop { background: transparent; }
+  .gift-paper { break-inside: avoid; background: white; color: black; }
+}

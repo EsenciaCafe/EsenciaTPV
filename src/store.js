@@ -3,6 +3,7 @@ import { fetchCheckoutTable, sameCheckoutItems, checkoutSnapshot } from './kdsCh
 import { promotionDiscount } from './clubPromotionMath.js';
 import { buildPaymentCorrection, paymentCorrectionSnapshot } from './paymentCorrection.js';
 import {clubServerEnabled} from './clubServerTransport.js';
+import { callPosGiftCard } from './posGiftCards.js';
 import {
   loadCatalog,
   upsertCategory,
@@ -185,6 +186,7 @@ class Store {
       staffProfiles: [],
       cashClosures: [],
       squareGiftCardEvents: [],
+      posGiftIssues: [],
       rolePermissions: JSON.parse(JSON.stringify(DEFAULT_ROLE_PERMISSIONS)),
 
       // ── REPORT NAVIGATION ─────────────────────────────────────
@@ -297,6 +299,7 @@ class Store {
       this.state.directSaleTicket = snapshot.directSaleTicket;
     }
     if (Array.isArray(snapshot.transactions)) this.state.transactions = this.sortTransactions(snapshot.transactions);
+    if (Array.isArray(snapshot.posGiftIssues)) this.state.posGiftIssues = snapshot.posGiftIssues;
     if (snapshot.legal && typeof snapshot.legal === 'object') this.state.legal = { ...this.state.legal, ...snapshot.legal };
     if (snapshot.rolePermissions) this.state.rolePermissions = this.mergeRolePermissions(snapshot.rolePermissions);
     if (snapshot.kdsState && typeof snapshot.kdsState === 'object') this.state.kdsState = snapshot.kdsState;
@@ -459,6 +462,7 @@ class Store {
             type: savedTable.type || defaultTable.type || 'table',
             status,
             items,
+            ...(items.length && savedTable.checkoutAttempt ? { checkoutAttempt: savedTable.checkoutAttempt } : {}),
             ...(items.length > 0 && savedTable.clubContext ? { clubContext: savedTable.clubContext } : {}),
             ...(items.length > 0 && savedTable.loyaltyAwarded ? { loyaltyAwarded: savedTable.loyaltyAwarded } : {})
           };
@@ -468,6 +472,7 @@ class Store {
       if (savedState.directSaleTicket && Array.isArray(savedState.directSaleTicket.items)) {
         this.state.directSaleTicket = {
           items: savedState.directSaleTicket.items,
+          ...(savedState.directSaleTicket.items.length && savedState.directSaleTicket.checkoutAttempt ? { checkoutAttempt: savedState.directSaleTicket.checkoutAttempt } : {}),
           ...(savedState.directSaleTicket.items.length > 0 && savedState.directSaleTicket.clubContext ? { clubContext: savedState.directSaleTicket.clubContext } : {}),
           ...(savedState.directSaleTicket.items.length > 0 && savedState.directSaleTicket.loyaltyAwarded
             ? { loyaltyAwarded: savedState.directSaleTicket.loyaltyAwarded }
@@ -476,6 +481,7 @@ class Store {
       }
 
       if (Array.isArray(savedState.transactions)) {
+        this.state.posGiftIssues = savedState.posGiftIssues || [];
         this.state.transactions = savedState.transactions;
       }
 
@@ -531,6 +537,7 @@ class Store {
       kdsState: this.state.kdsState,
       directSaleTicket: this.state.directSaleTicket,
       transactions: this.state.transactions,
+      posGiftIssues: this.state.posGiftIssues,
       legal: this.state.legal,
       rolePermissions: this.state.rolePermissions
     };
@@ -1015,12 +1022,12 @@ class Store {
       if (notify) this.emitChange({ source: 'offline-cache' });
       return Array.isArray(this.state.transactions);
     }
-    if (!force && this.isSalesRangeLoaded(startDate, endDate)) {
+    if (!force && !options.requireGiftIssues && this.isSalesRangeLoaded(startDate, endDate)) {
       if (notify) this.emitChange({ source });
       return true;
     }
 
-    const requestKey = `${startDate}:${endDate}`;
+    const requestKey = `${startDate}:${endDate}:${!!options.requireGiftIssues}`;
     if (this.salesRangeRequests.has(requestKey)) {
       return this.salesRangeRequests.get(requestKey);
     }
@@ -1035,7 +1042,9 @@ class Store {
       let loaded = false;
       let changed = false;
       try {
-        const normalizedSales = await loadSalesByDateRange(startDate, endDate);
+        const issues = this.refreshGiftIssues(startDate, endDate);
+        const [normalizedSales] = await Promise.all([loadSalesByDateRange(startDate, endDate),
+          options.requireGiftIssues ? issues : issues.catch(error => console.warn(error.message))]);
         if (!Array.isArray(normalizedSales)) return false;
         changed = this.replaceSalesRange(normalizedSales, startDate, endDate, { replaceAll });
         this.markSalesRangeLoaded(startDate, endDate);
@@ -1065,6 +1074,22 @@ class Store {
 
   loadSalesForDate(date, options = {}) {
     return this.loadSalesRange(date, shiftDateKey(date, 1), options);
+  }
+
+  async refreshGiftIssues(startDate, endDate) {
+    if (!clubServerEnabled) return;
+    const boundary = date => new Date(date + 'T00:00:00').toISOString();
+    const rows = await callPosGiftCard(this.state.auth.profile?.id, { action: 'report', from: boundary(startDate), to: boundary(endDate) });
+    const issues = new Map(this.state.posGiftIssues.map(row => [row.id, row]));
+    for (const row of rows) issues.set(row.id, row);
+    this.state.posGiftIssues = [...issues.values()];
+  }
+
+  recordGiftCardIssue(row) {
+    if (this.state.posGiftIssues.some(issue => issue.id === row.id)) return;
+    this.state.posGiftIssues.push(row);
+    this.persistDiningState({ remote: false });
+    this.emitChange({ source: 'gift-card-issue' });
   }
 
   loadSalesForMonth(month, options = {}) {
@@ -1800,9 +1825,11 @@ class Store {
     const refMm = String(reference.getMonth() + 1).padStart(2, '0');
     const refDd = String(reference.getDate()).padStart(2, '0');
     const referenceKey = `${refYyyy}-${refMm}-${refDd}`;
+    const giftDates = this.state.posGiftIssues.map(row => this.toLocalDateKey(new Date(row.created_at)));
     const salesDates = [...new Set(this.state.transactions
       .filter(tx => tx.type !== 'refund')
       .map(tx => this.getTransactionDateKey(tx))
+      .concat(giftDates)
       .filter(date => date < referenceKey))]
       .sort()
       .reverse();
@@ -1813,9 +1840,8 @@ class Store {
         tx.type !== 'refund'
       );
 
-      if (daySales.length === 0) continue;
-
-      const latestSaleTime = Math.max(...daySales.map(tx => this.getTransactionDate(tx).getTime()));
+      const issueTimes = this.state.posGiftIssues.filter((row, i) => giftDates[i] === businessDate).map(row => Date.parse(row.created_at));
+      const latestSaleTime = Math.max(...daySales.map(tx => this.getTransactionDate(tx).getTime()), ...issueTimes);
       const latestClosure = this.getLatestCashClosure(businessDate);
       const latestClosureTime = latestClosure
         ? new Date(latestClosure.closedAt || `${businessDate}T23:59:59`).getTime()
@@ -1919,6 +1945,7 @@ class Store {
 
   canRefundTransaction(transaction) {
     return Boolean(transaction) &&
+      !transaction.payments?.some(payment => payment.provider === 'Esencia') &&
       transaction.type !== 'refund' &&
       !this.hasRefundForTransaction(transaction.id);
   }
@@ -1983,7 +2010,7 @@ class Store {
       const eventTime = event.createdAt ? new Date(event.createdAt).getTime() : 0;
       return event.eventType === 'activate' &&
         this.toLocalDateKey(new Date(event.createdAt || Date.now())) === date &&
-        eventTime > sinceTime;
+        eventTime > sinceTime && eventTime <= (options.untilTime ?? Infinity);
     });
 
     const total = events.reduce((sum, event) => sum + Number(event.amount || 0), 0);
@@ -1997,7 +2024,7 @@ class Store {
     const sinceTime = Number(options.sinceTime || 0);
     const dayTx = this.state.transactions.filter(tx =>
       this.getTransactionDateKey(tx) === date &&
-      this.getTransactionDate(tx).getTime() > sinceTime
+      this.getTransactionDate(tx).getTime() > sinceTime && this.getTransactionDate(tx).getTime() <= (options.untilTime ?? Infinity)
     );
     const summary = dayTx.reduce((acc, tx) => {
       const total = Number(tx.total || 0);
@@ -2040,7 +2067,19 @@ class Store {
       otherPayments: 0
     });
 
-    const squareGiftCardOnlineSales = this.getSquareGiftCardOnlineSalesSummary(date, { sinceTime });
+    const giftCents = { Efectivo: 0, SumUp: 0, BBVA: 0 };
+    for (const row of this.state.posGiftIssues) {
+      const when = new Date(row.created_at);
+      if (this.toLocalDateKey(when) === date && when.getTime() > sinceTime && when.getTime() <= (options.untilTime ?? Infinity)) giftCents[row.tender] += row.cents;
+    }
+    summary.giftIssueCash = giftCents.Efectivo / 100;
+    summary.giftIssueBBVA = giftCents.BBVA / 100;
+    summary.giftIssueSumUp = giftCents.SumUp / 100;
+    summary.giftIssueTotal = (giftCents.Efectivo + giftCents.BBVA + giftCents.SumUp) / 100;
+    summary.cashPayments += summary.giftIssueCash;
+    summary.expectedCash += summary.giftIssueCash;
+    summary.expectedCard += summary.giftIssueBBVA;
+    const squareGiftCardOnlineSales = this.getSquareGiftCardOnlineSalesSummary(date, options);
     summary.squareGiftCardOnlineSales = squareGiftCardOnlineSales.total;
     summary.squareGiftCardOnlineSalesCount = squareGiftCardOnlineSales.count;
 
@@ -2052,9 +2091,11 @@ class Store {
 
   async saveCashClosure(data) {
     if (!this.canCloseCash() || !this.cashClosurePersistenceReady) return false;
+    const closedAt = new Date().toISOString();
     if (!this.isEmergencyMode()) {
       const salesLoaded = await this.loadSalesForDate(data.businessDate, {
         force: true,
+        requireGiftIssues: true,
         notify: false
       });
       if (!salesLoaded) return false;
@@ -2063,7 +2104,7 @@ class Store {
     const shiftStartAt = lastClosure?.closedAt || null;
     const sinceTime = shiftStartAt ? new Date(shiftStartAt).getTime() : 0;
     const shiftNumber = this.getNextCashClosureShiftNumber(data.businessDate);
-    const summary = this.getCashClosureSummary(data.businessDate, { sinceTime });
+    const summary = this.getCashClosureSummary(data.businessDate, { sinceTime, untilTime: Date.parse(closedAt) });
     const countedCash = Number(data.countedCash || 0);
     const openingCash = Number(data.openingCash || 0);
     const bbvaTotal = Number(data.bbvaTotal || 0);
@@ -2083,7 +2124,7 @@ class Store {
         name: this.state.auth.profile.display_name,
         role: this.state.auth.profile.role
       } : null,
-      closedAt: new Date().toISOString()
+      closedAt
     };
 
     if (this.isEmergencyMode()) {
@@ -3153,6 +3194,10 @@ class Store {
 
   async payActiveTicketOnce(paymentMethod = 'Tarjeta', options = {}) {
     if (!this.canProcessSales()) return null;
+    if (options.payments?.some(payment => payment.provider === 'Esencia') && !this.canUseExternalServices()) {
+      this.state.clubPromotionError = 'El canje de la tarjeta Esencia requiere conexión.';
+      return null;
+    }
     const checkout = this.kdsCheckout;
     if (checkout?.pendingTransaction) {
       const transaction = checkout.pendingTransaction;

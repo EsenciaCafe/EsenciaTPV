@@ -37,9 +37,11 @@ import {
 import {
   formatGiftCardBalance,
   lookupSquareGiftCard,
-  normalizeSquareGiftCardCode,
   redeemSquareGiftCard
 } from './squareGiftCards.js';
+import { callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
+import { openGiftCardSale } from './posGiftCardUi.js';
+import { createOrderFingerprint } from './orderIdentity.js';
 import {
   bindMenuManager,
   initMenuManager,
@@ -1020,6 +1022,7 @@ function renderTablesView(state) {
   return `
     <div class="tables-view">
       ${pendingPreviousClosureHtml}
+      ${clubServerEnabled ? `<button type="button" class="btn btn-secondary" id="sell-gift-card" ${store.canUseExternalServices() ? '' : 'disabled title="Requiere conexión"'}>Vender tarjeta regalo</button>` : ''}
       <div class="tables-summary">
         <div>
           <span class="tables-summary-label">Mesas ocupadas</span>
@@ -2084,16 +2087,18 @@ function renderAjustesView(state) {
         const byDate = String(a.businessDate).localeCompare(String(b.businessDate));
         return byDate || Number(a.shiftNumber || 1) - Number(b.shiftNumber || 1);
       });
+    const monthGiftIssues = state.posGiftIssues.filter(row => store.toLocalDateKey(new Date(row.created_at)).startsWith(selectedMonth));
     const monthSalesDates = [...new Set(state.transactions
       .filter(tx => store.getTransactionDateKey(tx).startsWith(selectedMonth) && tx.type !== 'refund')
-      .map(tx => store.getTransactionDateKey(tx)))]
+      .map(tx => store.getTransactionDateKey(tx)).concat(monthGiftIssues.map(row => store.toLocalDateKey(new Date(row.created_at)))))]
       .sort();
     const missingClosureDates = monthSalesDates.filter(date => {
       const latestForDate = store.getLatestCashClosure(date);
       if (!latestForDate) return true;
       const latestSaleTime = Math.max(...state.transactions
         .filter(tx => store.getTransactionDateKey(tx) === date && tx.type !== 'refund')
-        .map(tx => store.getTransactionDate(tx).getTime()));
+        .map(tx => store.getTransactionDate(tx).getTime()), ...monthGiftIssues
+          .filter(row => store.toLocalDateKey(new Date(row.created_at)) === date).map(row => Date.parse(row.created_at)));
       return latestSaleTime > new Date(latestForDate.closedAt || `${date}T23:59:59`).getTime();
     });
     const monthClosureRows = monthClosures.map(closure => `
@@ -2168,6 +2173,7 @@ function renderAjustesView(state) {
               <div><span>Efectivo neto cajón</span><strong>${summary.expectedCash.toFixed(2)}€</strong></div>
               <div><span>Total esperado BBVA</span><strong>${summary.expectedCard.toFixed(2)}€</strong></div>
               <div><span>Regalo online Square</span><strong>${summary.squareGiftCardOnlineSales.toFixed(2)}€</strong></div>
+              ${summary.giftIssueTotal ? `<div><span>Tarjetas emitidas en barra</span><strong>${summary.giftIssueTotal.toFixed(2)}€</strong><small>Efectivo ${summary.giftIssueCash.toFixed(2)}€ · SumUp ${summary.giftIssueSumUp.toFixed(2)}€ · BBVA ${summary.giftIssueBBVA.toFixed(2)}€</small></div>` : ''}
               <div><span>Devoluciones</span><strong>${summary.totalRefunds.toFixed(2)}€</strong></div>
               <div><span>Tickets</span><strong>${summary.transactionsCount}</strong></div>
             </div>
@@ -5598,11 +5604,11 @@ function showPaymentModal(totalAmount) {
 
   const lookupGiftCard = async () => {
     if (!store.canUseExternalServices()) {
-      giftCardStatus = 'Las tarjetas regalo Square requieren conexion.';
+      giftCardStatus = 'Las tarjetas regalo requieren conexión.';
       renderPaymentContent();
       return;
     }
-    const cleanCode = normalizeSquareGiftCardCode(giftCardCodeInput);
+    const cleanCode = normalizeGiftCode(giftCardCodeInput);
     if (!cleanCode) {
       giftCardStatus = 'Escanea o introduce el codigo de la tarjeta regalo.';
       renderPaymentContent();
@@ -5615,7 +5621,9 @@ function showPaymentModal(totalAmount) {
     renderPaymentContent();
 
     try {
-      const result = await lookupSquareGiftCard(cleanCode);
+      const result = cleanCode.startsWith('ES-')
+        ? await callPosGiftCard(store.state.auth.profile?.id, { action: 'lookup', code: cleanCode })
+        : await lookupSquareGiftCard(cleanCode);
       giftCardLookup = result.giftCard || null;
       if (!giftCardLookup) {
         giftCardStatus = 'No se encontro la tarjeta regalo.';
@@ -5645,7 +5653,7 @@ function showPaymentModal(totalAmount) {
 
   const startGiftCardScanner = async () => {
     if (!store.canUseExternalServices()) {
-      giftCardStatus = 'Las tarjetas regalo Square requieren conexion.';
+      giftCardStatus = 'Las tarjetas regalo requieren conexión.';
       renderPaymentContent();
       return;
     }
@@ -5707,7 +5715,7 @@ function showPaymentModal(totalAmount) {
       }, video, (result) => {
         if (!result) return;
         const rawValue = result.getText();
-        const normalized = normalizeSquareGiftCardCode(rawValue);
+        const normalized = normalizeGiftCode(rawValue);
         if (!normalized) return;
 
         giftCardCodeInput = normalized;
@@ -5718,7 +5726,7 @@ function showPaymentModal(totalAmount) {
         void lookupGiftCard();
       });
 
-      giftCardStatus = 'Apunta al QR o al codigo de barras de Square.';
+      giftCardStatus = 'Apunta al QR o al código de barras de la tarjeta.';
     } catch (error) {
       console.warn(error);
       stopGiftCardScanner();
@@ -5735,7 +5743,8 @@ function showPaymentModal(totalAmount) {
       renderPaymentContent();
       return;
     }
-    const cleanCode = normalizeSquareGiftCardCode(giftCardCodeInput);
+    if (giftCardBusy) return;
+    const cleanCode = normalizeGiftCode(giftCardCodeInput);
     if (!cleanCode) {
       giftCardStatus = 'Escanea o introduce el codigo de la tarjeta regalo.';
       renderPaymentContent();
@@ -5768,7 +5777,11 @@ function showPaymentModal(totalAmount) {
 
     try {
       const referenceId = await giftCardOrderReference(store.kdsCheckout?.items || store.getActiveItems());
-      const result = await redeemSquareGiftCard({
+      const ownCard = cleanCode.startsWith('ES-');
+      const result = ownCard ? await callPosGiftCard(store.state.auth.profile?.id, {
+        action: 'authorize', code: cleanCode, cents: Math.round(giftAmount * 100),
+        saleId: store.getOrCreateCheckoutAttemptId(createOrderFingerprint(store.getActiveItems()))
+      }) : await redeemSquareGiftCard({
         code: cleanCode,
         amount: giftAmount,
         referenceId
@@ -5776,7 +5789,7 @@ function showPaymentModal(totalAmount) {
       const payments = [{
         method: 'Tarjeta Regalo',
         amount: giftAmount,
-        provider: 'Square',
+        provider: ownCard ? 'Esencia' : 'Square',
         externalRef: result.activityId || result.referenceId || referenceId,
         giftCardId: result.giftCard?.id || giftCardLookup.id,
         giftCardLast4: result.giftCard?.last4 || giftCardLookup.last4,
@@ -5795,7 +5808,13 @@ function showPaymentModal(totalAmount) {
       const message = remainingAmount > 0
         ? `Tarjeta regalo canjeada por ${giftAmount.toFixed(2)} euros. Resto cobrado en ${giftCardRemainderMethod}.`
         : 'Pago con tarjeta regalo registrado correctamente.';
-      await completePaidTicket(methodText, message, payments);
+      const completed = await completePaidTicket(methodText, message, payments);
+      if (!completed && modal.isConnected) {
+        giftCardBusy = false;
+        giftCardLookup = null;
+        giftCardStatus = 'No se pudo confirmar el ticket. Revisa Transacciones y el saldo antes de repetir el cobro.';
+        if (!kdsCheckoutTableId && !(ownCard && retryPayment)) renderPaymentContent();
+      }
     } catch (error) {
       console.warn(error);
       giftCardStatus = error.message || 'No se pudo canjear la tarjeta regalo.';
@@ -5923,7 +5942,7 @@ function showPaymentModal(totalAmount) {
       return null;
     } finally {
       clubCompletingPayment = false;
-      if (kdsCheckoutTableId && modal.isConnected && retryPayment) {
+      if (modal.isConnected && retryPayment && (kdsCheckoutTableId || retryPayment.paymentBreakdown?.some(p => p.provider === 'Esencia'))) {
         const footer = modal.querySelector('.modal-footer');
         const confirm = modal.querySelector('#payment-confirm-btn');
         if (confirm) confirm.hidden = true;
@@ -6217,9 +6236,9 @@ function showPaymentModal(totalAmount) {
       methodSpecificHTML = `
         <div class="payment-gift-card-section" style="margin-top: 16px; animation: fadeIn 0.2s ease;">
           <div class="editor-form-group">
-            <label class="editor-form-label">Codigo de tarjeta regalo Square</label>
+            <label for="gift-card-code-input" class="editor-form-label">Código de tarjeta regalo Esencia o Square</label>
             <div style="display:flex; gap:8px; align-items:center;">
-              <input type="text" class="search-input" id="gift-card-code-input" value="${giftCardCodeInput}" placeholder="Escanear QR o introducir codigo" ${giftCardBusy ? 'disabled' : ''} style="flex:1;">
+              <input type="text" class="search-input" id="gift-card-code-input" value="${escapeHtml(giftCardCodeInput)}" placeholder="Escanear QR o introducir código" ${giftCardBusy ? 'disabled' : ''} style="flex:1;">
               <button type="button" class="btn btn-secondary" id="gift-card-scan-btn" ${giftCardBusy ? 'disabled' : ''}>
                 ${giftCardScannerActive ? 'Cerrar' : 'Camara'}
               </button>
@@ -6229,7 +6248,7 @@ function showPaymentModal(totalAmount) {
             </div>
           </div>
 
-          ${giftCardStatus ? `<p class="payment-loyalty-status" style="margin-top:8px;">${giftCardStatus}</p>` : ''}
+          ${giftCardStatus ? `<p class="payment-loyalty-status" style="margin-top:8px;">${escapeHtml(giftCardStatus)}</p>` : ''}
 
           ${giftCardScannerActive ? `
             <div style="position:relative; overflow:hidden; background:#000; border:1px solid var(--border-color); border-radius:var(--border-radius-md); margin-top:12px; aspect-ratio: 4 / 3;">
@@ -8433,10 +8452,10 @@ function setupEventListeners(container) {
       cashClosureDraft = null;
       toCierreBtn.disabled = true;
       const month = store.state.selectedReportMonth || getTransactionDayKey({ createdAt: new Date().toISOString() }).slice(0, 7);
-      const loaded = await store.loadSalesForMonth(month, { notify: false });
+      const loaded = await store.loadSalesForMonth(month, { notify: false, requireGiftIssues: true });
       if (!loaded) {
         toCierreBtn.disabled = false;
-        showToast('No se pudieron cargar las ventas del mes. Revisa la conexion antes de hacer el cierre.', 'error');
+        showToast('No se pudieron cargar las ventas y tarjetas del mes. Revisa la conexión y la sesión de caja.', 'error');
         return;
       }
       store.navigateSettings(['cierre']);
@@ -8479,6 +8498,19 @@ function setupEventListeners(container) {
     });
   }
 
+  container.querySelector('#sell-gift-card')?.addEventListener('click', async () => {
+    const staffId = store.state.auth.profile?.id;
+    await clubPinBridge?.ready();
+    if (!staffId || clubPinBridge?.currentStaff() !== staffId || !store.canUseExternalServices()) {
+      showToast('Para emitir una tarjeta, conecta el TPV e inicia sesión con tu PIN.', 'warning');
+      return;
+    }
+    openGiftCardSale({ staffId, issue: async request => {
+      if (staffId !== store.state.auth.profile?.id || !store.canUseExternalServices()) throw Error('Se necesita conexión y la sesión del empleado.');
+      await clubPinBridge?.ready();
+      return callPosGiftCard(staffId, { action: 'issue', ...request });
+    }, onIssued: row => store.recordGiftCardIssue(row) });
+  });
   const pendingClosureBtn = container.querySelector('[data-open-cash-closure-date]');
   if (pendingClosureBtn) {
     pendingClosureBtn.addEventListener('click', async () => {
