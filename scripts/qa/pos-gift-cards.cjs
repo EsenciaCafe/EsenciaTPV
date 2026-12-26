@@ -2,7 +2,9 @@ async page => {
   const origin = 'http://127.0.0.1:4177';
   const profile = { id: 'gift-test', display_name: 'Caja de prueba', role: 'admin', active: true };
   const code = 'ES-0123-4567-89AB-CDEF-0123';
+  const freeCode = 'ES-1111-2222-3333-4444-5555';
   let giftOrder, receiptCalls = 0, authorized, sale;
+  const giftOrders = [];
   const mailRequests = [], sentTo = 'regalo@example.test';
   let senderConfigured = false;
   const giftId = 'esencia-tarjeta-regalo';
@@ -34,9 +36,19 @@ async page => {
       data = { staffId: profile.id, actorId: 'test-actor' };
       if (input.p_action === 'finalize_sale') {
         giftOrder = input.p_payload.transaction;
-        if (giftOrder.total !== 25 || giftOrder.items[0].id !== giftId || giftOrder.payments[0].method !== 'Tarjeta') throw Error('Comanda incorrecta');
-        data = { orderId:giftOrder.id,retail:null,fiscal:null,funding:[
-          {id:'mov-1',order_id:giftOrder.id,cents:2500,tender:'BBVA',created_at:new Date().toISOString()}] };
+        giftOrders.push(giftOrder);
+        const item = giftOrder.items[0];
+        if (item.id !== giftId || item.price !== 25 || item.grossTotal !== 25) throw Error('Comanda incorrecta');
+        const row = { id:'mov-'+giftOrders.length, order_id:giftOrder.id, value_cents:2500, created_at:new Date().toISOString() };
+        data = { orderId:giftOrder.id,retail:null,fiscal:null,funding:[] };
+        if (item.discountPercent === 100) {
+          if (giftOrder.total !== 0 || giftOrder.totalCharged !== 0 || giftOrder.payments.length) throw Error('Invitación con cobro');
+          data.invitation = { ...row, cents:0, tender:null };
+        } else {
+          const due = item.discountPercent === 20 ? 20 : 25;
+          if (giftOrder.total !== due || giftOrder.payments[0].amount !== due || giftOrder.payments[0].method !== 'Tarjeta') throw Error('Importe incorrecto');
+          data.funding.push({ ...row, cents:due*100, tender:'BBVA' });
+        }
       }
     }
     if (url.pathname.endsWith('/pos-gift-cards')) {
@@ -45,7 +57,7 @@ async page => {
       if (input.action === 'sale_cards') {
         if (!giftOrder || input.orderId !== giftOrder.id) throw Error('Emisión sin ticket cobrado');
         if (++receiptCalls === 1) return route.abort('failed');
-        data = [{code,cents:2500,createdAt:new Date().toISOString()}];
+        data = [{code:giftOrder.total === 0 ? freeCode : code,cents:2500,createdAt:new Date().toISOString()}];
       } else if (input.action === 'lookup') data = { giftCard: { gan: code, balance: 25, last4: '0123', state: 'ACTIVE' } };
       else if (input.action === 'authorize') {
         authorized = input;
@@ -102,6 +114,45 @@ async page => {
   if (!(await dialog.locator('code').isVisible()) || await dialog.getByText('Imprimir',{exact:true}).isVisible() || await dialog.getByLabel('Correo del destinatario').isVisible()) throw Error('Impresión incorrecta');
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'Cerrar'}).click();
+  const addGift = async () => {
+    await page.locator('[data-pos-tab="productos"]').click();
+    await page.locator('.product-row-btn').getByText('Tarjeta regalo').click();
+    await dialog.getByLabel('Importe en euros').fill('25');
+    await dialog.getByRole('button',{name:'Añadir a la comanda'}).click();
+  };
+  await addGift();
+  await page.locator('#quick-pay-trigger').click();
+  await page.locator('.ticket-discount-btn').click();
+  await page.getByRole('button',{name:'Invitar',exact:true}).click();
+  await page.getByText('A cobrar 0,00 €').waitFor();
+  await page.screenshot({path:'output/playwright/gift-discount-mobile.png',animations:'disabled'});
+  await page.locator('#ticket-discount-apply-btn').click();
+  await page.locator('#drawer-pay-btn').click();
+  await page.locator('#confirm-cancel-btn').click();
+  if (giftOrders.length !== 1) throw Error('Se emitió una tarjeta al cancelar');
+  await page.locator('#drawer-pay-btn').click();
+  await page.getByRole('button',{name:'Emitir sin cobro'}).click();
+  await dialog.locator('code').getByText(freeCode).waitFor();
+  await dialog.getByText('25,00 €').waitFor();
+  await dialog.getByRole('button',{name:'Cerrar'}).click();
+  await page.locator('[data-tab="transacciones"]').click();
+  await page.getByRole('button',{name:/Tarjeta regalo · Invitación/}).click();
+  await dialog.locator('code').getByText(freeCode).waitFor();
+  await dialog.getByRole('button',{name:'Cerrar'}).click();
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('[data-tab="inicio"]').click();
+  await addGift();
+  await page.locator('#split-discount-btn').click();
+  await page.locator('[data-discount-percent="20"]').click();
+  await page.getByText('A cobrar 20,00 €').waitFor();
+  await page.screenshot({path:'output/playwright/gift-discount-desktop.png',animations:'disabled'});
+  await page.locator('#ticket-discount-apply-btn').click();
+  await page.locator('#split-pay-btn').click();
+  await page.locator('.payment-method-card[data-method="Tarjeta"]').click();
+  await page.locator('#payment-confirm-btn').click();
+  await dialog.getByText('25,00 €').waitFor();
+  await dialog.getByRole('button',{name:'Cerrar'}).click();
+  if (giftOrders.map(order=>order.total).join() !== '25,0,20') throw Error('Importes incorrectos o emisión duplicada');
   const totals = await page.evaluate(async () => {
     const moduleUrl = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/store.js').name;
     const {store} = await import(moduleUrl);
@@ -116,7 +167,7 @@ async page => {
     store.emitChange({source:'qa'});
     return [sum.giftIssueBBVA, mixed.expectedCash, mixed.expectedCard, mixed.totalSales];
   });
-  if (totals.join() !== '25,10,30,0') throw Error('Cierre incorrecto: '+totals);
+  if (totals.join() !== '45,10,50,0') throw Error('Cierre incorrecto: '+totals);
   await page.setViewportSize({width:1280,height:800});
   await page.getByRole('button', { name: 'Cobrar', exact: true }).click();
   await page.locator('[data-method="Tarjeta Regalo"]').click();
@@ -129,5 +180,16 @@ async page => {
   if (authorized.cents !== 300 || sale.id !== authorized.saleId || sale.payments[0].provider !== 'Esencia' || JSON.stringify(sale).includes(code)) {
     throw Error('Canje incorrecto');
   }
-  return { receiptCalls, oneIssue: true, closure: totals, redeemedCents: authorized.cents };
+  await page.evaluate(async id => {
+    const moduleUrl = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/store.js').name;
+    const {store} = await import(moduleUrl);
+    store.state.auth.profile = {...store.state.auth.profile, role:'manager'};
+    store.state.directSaleTicket = { items:[{id,ticketItemId:'prueba-permisos',name:'Tarjeta regalo',qty:1,price:25,selectedOptions:[]}] };
+    if (store.applyDiscountToItems(['prueba-permisos'],100)) throw Error('Se permitió invitar sin ser administrador');
+    store.emitChange({source:'qa'});
+  }, giftId);
+  if (await page.locator('.ticket-discount-btn').count()) throw Error('Descuento de tarjeta visible sin ser administrador');
+  await page.locator('#split-discount-btn').click();
+  await page.locator('#db-toast').getByText(/Solo un administrador/).waitFor();
+  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, redeemedCents: authorized.cents };
 }

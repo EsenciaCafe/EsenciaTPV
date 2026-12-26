@@ -97,6 +97,75 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     assert.equal(onlyGift.funding[0].tip_cents,100);
     const movementReport = await call({action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)});
     assert.equal(movementReport.reduce((sum,m)=>sum+m.cents,0),6500);
+
+    const admin = { ...staff, role: 'admin' };
+    const invitation = {
+      id:'TX-'+crypto.randomUUID(), total:0, totalCharged:0, payments:[], paymentMethod:'Invitación',
+      staff:admin, items:[{...gift,ticketItemId:'invitacion',discountPercent:100,discountAmount:20,total:0}]
+    };
+    const asAdmin = (input, finish) => finalizeGiftOrder(db,admin,input,JSON.stringify(input),finish);
+    for (const role of ['staff','manager']) {
+      await assert.rejects(finalizeGiftOrder(db,{...staff,role},invitation,'untrusted'), /administrador/);
+    }
+    const free = await asAdmin(invitation);
+    assert.equal(free.retail,null);
+    assert.equal(free.funding.length,0);
+    assert.equal(free.invitation.value_cents,2000);
+    assert.equal((await asAdmin(invitation)).invitation.id,free.invitation.id);
+    const freeCards = await call({action:'sale_cards',orderId:invitation.id});
+    assert.equal(freeCards.length,2);
+    assert.notEqual(freeCards[0].code,freeCards[1].code);
+    assert.equal((await call({action:'lookup',code:freeCards[1].code})).giftCard.balance,10);
+    const payments = await db.query('select * from tpv_bridge_private.gift_order_payments where order_id=$1',[invitation.id]);
+    assert.equal(payments.rows.length,0);
+
+    const mixed = {
+      id:'TX-'+crypto.randomUUID(), total:18.70, totalCharged:18.70,discountTotal:4.30,
+      items:[{...gift,ticketItemId:'descuento',discountPercent:20,discountAmount:4,total:16},
+        {...coffee,ticketItemId:'cafe-descuento',discountPercent:10,discountAmount:0.30,total:2.70}],
+      payments:[{method:'Tarjeta',amount:18.70}]
+    };
+    await assert.rejects(run(mixed,finalize),/administrador/);
+    for (const change of [{discountPercent:101},{discountPercent:-1},{discountPercent:25},{total:0},{discountAmount:0}]) {
+      await assert.rejects(asAdmin({...mixed,items:[{...mixed.items[0],...change},mixed.items[1]]}),/descuento/);
+    }
+    const reduced = await asAdmin(mixed,async (tx,retail)=>{
+      assert.equal(retail.items.length,1);
+      assert.equal(retail.total,2.7);
+      assert.equal(retail.discountTotal,0.30);
+      assert.equal(retail.grossTotal,3);
+      assert.equal(retail.payments[0].amount,2.70);
+      return {fiscal_number:'SOLO-CAFE'};
+    });
+    assert.equal(reduced.funding[0].cents,1600);
+    assert.equal(reduced.valueCents,2000);
+    const reducedCards = await call({action:'sale_cards',orderId:mixed.id});
+    assert.deepEqual(reducedCards.map(c=>c.cents),[1000,1000]);
+    const withCoffee = {...invitation,id:'TX-'+crypto.randomUUID(),total:3,totalCharged:3,
+      payments:[{method:'Efectivo',amount:3}],items:[{...invitation.items[0],ticketItemId:'invitacion-y-cafe'},coffee]};
+    const coffeeOnly = await asAdmin(withCoffee,async (tx,retail)=>{
+      assert.equal(retail.total,3);
+      assert.equal(retail.discountTotal,0);
+      assert.equal(retail.payments[0].amount,3);
+      return {fiscal_number:'CAFE'};
+    });
+    assert.equal(coffeeOnly.funding.length,0);
+    const history = await call({action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)});
+    const logged = history.filter(m=>m.order_id===invitation.id);
+    assert.equal(logged.length,1);
+    assert.equal(logged[0].id,free.invitation.id);
+    assert.equal(logged[0].tender,null);
+    assert.equal(Number(logged[0].value_cents),2000);
+    assert.equal(history.reduce((sum,m)=>sum+m.cents,0),8100);
+    const otherStaff = await giftCardOperation(db,{employeeId:'otro',role:'manager'},
+      {action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)});
+    assert.ok(!otherStaff.some(row=>row.id === free.invitation.id));
+    const rounded = {...invitation,id:'TX-'+crypto.randomUUID(),total:2.51,totalCharged:2.51,
+      paymentMethod:'Efectivo',payments:[{method:'Efectivo',amount:2.51}],
+      items:[{...gift,ticketItemId:'prueba-centimos',qty:1,price:5.03,grossTotal:5.03,discountPercent:50,discountAmount:2.52,total:2.51}]};
+    const oddCents = await asAdmin(rounded);
+    assert.equal(oddCents.funding[0].cents,251);
+    assert.equal((await call({action:'sale_cards',orderId:rounded.id}))[0].cents,503);
     await db.exec('set role anon');
     await assert.rejects(db.query('select * from tpv_bridge_private.pos_gift_card_issues'), /permission/);
     await assert.rejects(db.query('select code from tpv_bridge_private.pos_gift_cards'), /permission/);

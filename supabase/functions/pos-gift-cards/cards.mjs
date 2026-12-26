@@ -7,11 +7,16 @@ export async function giftCardOperation(db, staff, input) {
   if (input.action === 'report') {
     const from = Date.parse(input.from), to = Date.parse(input.to);
     if (!Number.isFinite(to - from) || to <= from || to - from > 32 * 86400000) throw Error('Período de cierre no válido.');
-    return (await db.query(`select id,cents,tender,created_at,null::text order_id,0 tip_cents from tpv_bridge_private.pos_gift_card_issues
+    return (await db.query(`select id,cents,tender,created_at,null::text order_id,0 tip_cents,cents::bigint value_cents from tpv_bridge_private.pos_gift_card_issues
       where order_id is null and created_at >= $1 and created_at < $2
       union all select p.id,p.cents,p.tender,p.created_at,
-        case when o.staff_id=$3 or $4 then p.order_id end,p.tip_cents from tpv_bridge_private.gift_order_payments p
+        case when o.staff_id=$3 or $4 then p.order_id end,p.tip_cents,(o.result->>'valueCents')::bigint
+        from tpv_bridge_private.gift_order_payments p
         join tpv_bridge_private.gift_orders o on o.id=p.order_id where p.created_at >= $1 and p.created_at < $2
+      union all select i.id,0,null::text,i.created_at,i.order_id,0,(o.result->>'valueCents')::bigint
+        from tpv_bridge_private.pos_gift_card_issues i join tpv_bridge_private.gift_orders o on o.id=i.order_id
+        where i.created_at >= $1 and i.created_at < $2 and (o.staff_id=$3 or $4)
+          and i.id::text = o.result #>> '{invitation,id}'
       order by created_at,id`, [new Date(from).toISOString(), new Date(to).toISOString(), staff.employeeId, staff.role === 'admin'])).rows;
   }
   if (input.action === 'sale_cards') {

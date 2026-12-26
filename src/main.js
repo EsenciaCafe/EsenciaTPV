@@ -40,8 +40,8 @@ import {
   redeemSquareGiftCard
 } from './squareGiftCards.js';
 import { callGiftMail, callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
-import { configureGiftMail, selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
-import { GIFT_ARTICLE_ID, hasGiftArticle } from './giftArticle.js';
+import { configureGiftMail, formatGiftMoney, selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
+import { GIFT_ARTICLE_ID, hasDiscountedGift, hasGiftArticle } from './giftArticle.js';
 import { createOrderFingerprint } from './orderIdentity.js';
 import {
   bindMenuManager,
@@ -1084,15 +1084,18 @@ function renderTransaccionesView(state) {
   const issued = new Map();
   for (const movement of state.posGiftIssues || []) {
     if (!movement.order_id || store.toLocalDateKey(new Date(movement.created_at)) !== selectedDate) continue;
-    if (activeFilter !== 'all' && activeFilter !== (movement.tender === 'Efectivo' ? 'cash' : 'card')) continue;
-    const order = issued.get(movement.order_id) || { cents: 0, date: movement.created_at };
+    if (activeFilter !== 'all' && (!movement.tender || activeFilter !== (movement.tender === 'Efectivo' ? 'cash' : 'card'))) continue;
+    const order = issued.get(movement.order_id) || { cents: 0, date: movement.created_at, value: Number(movement.value_cents) };
     order.cents += movement.cents;
     issued.set(movement.order_id, order);
   }
-  const giftRows = [...issued].sort((a,b) => Date.parse(b[1].date) - Date.parse(a[1].date)).map(([id, entry]) =>
-    `<button class="tx-card" data-gift-order="${escapeHtml(id)}"><span class="tx-meta"><strong>Tarjeta regalo</strong>
+  const giftRows = [...issued].sort((a,b) => Date.parse(b[1].date) - Date.parse(a[1].date)).map(([id, entry]) => {
+    const discounted = activeFilter === 'all' && entry.value > entry.cents;
+    return `<button class="tx-card" data-gift-order="${escapeHtml(id)}"><span class="tx-meta"><strong>Tarjeta regalo${entry.cents === 0 ? ' · Invitación' : ''}</strong>
+      ${discounted ? `<span class="tx-date-method">Saldo emitido ${formatGiftMoney(entry.value)}</span>` : ''}
       <span class="tx-date-method">${new Date(entry.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})} · Ver tarjeta emitida</span>
-      </span><strong>${(entry.cents / 100).toFixed(2)}€</strong></button>`).join('');
+      </span><strong>${formatGiftMoney(entry.cents)}</strong></button>`;
+  }).join('');
   const dayTransactions = (state.transactions || [])
     .filter(tx => getTransactionDayKey(tx) === selectedDate);
   const paymentSummary = buildTransactionPaymentSummary(dayTransactions, {
@@ -2213,7 +2216,7 @@ function renderAjustesView(state) {
               <div><span>Efectivo neto cajón</span><strong>${summary.expectedCash.toFixed(2)}€</strong></div>
               <div><span>Total esperado BBVA</span><strong>${summary.expectedCard.toFixed(2)}€</strong></div>
               <div><span>Regalo online Square</span><strong>${summary.squareGiftCardOnlineSales.toFixed(2)}€</strong></div>
-              ${summary.giftIssueTotal ? `<div><span>Tarjetas emitidas en barra</span><strong>${summary.giftIssueTotal.toFixed(2)}€</strong><small>Efectivo ${summary.giftIssueCash.toFixed(2)}€ · SumUp ${summary.giftIssueSumUp.toFixed(2)}€ · BBVA ${summary.giftIssueBBVA.toFixed(2)}€</small></div>` : ''}
+              ${summary.giftIssueTotal ? `<div><span>Cobros por tarjetas regalo</span><strong>${summary.giftIssueTotal.toFixed(2)}€</strong><small>Efectivo ${summary.giftIssueCash.toFixed(2)}€ · SumUp ${summary.giftIssueSumUp.toFixed(2)}€ · BBVA ${summary.giftIssueBBVA.toFixed(2)}€</small></div>` : ''}
               <div><span>Devoluciones</span><strong>${summary.totalRefunds.toFixed(2)}€</strong></div>
               <div><span>Tickets</span><strong>${summary.transactionsCount}</strong></div>
             </div>
@@ -3648,6 +3651,18 @@ function renderTicketItemTotal(item) {
   return `<span class="ticket-item-original-total">${gross.toFixed(2)}&euro;</span><span>${total.toFixed(2)}&euro;</span>`;
 }
 
+function canDiscountItem(item) {
+  return item.id !== GIFT_ARTICLE_ID || store.state.auth.profile?.role === 'admin';
+}
+
+function renderDiscountButton(item) {
+  if (!canDiscountItem(item)) return '';
+  const active = Number(item.discountPercent) > 0;
+  return `<button class="ticket-discount-btn ${active ? 'active' : ''}" data-discount-ticket-item-id="${item.ticketItemId}" type="button">
+    ${active ? 'Editar descuento' : 'Descuento'}
+  </button>`;
+}
+
 // 10. Active Ticket Panel (used in Tablet Split View)
 function renderInlineTicketPanel() {
   const table = store.getSelectedTable();
@@ -3678,9 +3693,7 @@ function renderInlineTicketPanel() {
           <button class="ticket-note-btn ${item.note ? 'active' : ''}" data-note-ticket-item-id="${item.ticketItemId}" type="button">
             ${item.note ? 'Editar nota' : 'Nota'}
           </button>
-          <button class="ticket-discount-btn ${Number(item.discountPercent || 0) > 0 ? 'active' : ''}" data-discount-ticket-item-id="${item.ticketItemId}" type="button">
-            ${Number(item.discountPercent || 0) > 0 ? 'Editar descuento' : 'Descuento'}
-          </button>
+          ${renderDiscountButton(item)}
         </div>
       </div>
       <div class="ticket-item-qty-actions">
@@ -3790,9 +3803,7 @@ function renderDrawerOverlay() {
           <button class="ticket-note-btn ${item.note ? 'active' : ''}" data-note-ticket-item-id="${item.ticketItemId}" type="button">
             ${item.note ? 'Editar nota' : 'Nota'}
           </button>
-          <button class="ticket-discount-btn ${Number(item.discountPercent || 0) > 0 ? 'active' : ''}" data-discount-ticket-item-id="${item.ticketItemId}" type="button">
-            ${Number(item.discountPercent || 0) > 0 ? 'Editar descuento' : 'Descuento'}
-          </button>
+          ${renderDiscountButton(item)}
         </div>
       </div>
       <div class="ticket-item-qty-actions">
@@ -4964,9 +4975,9 @@ function showItemNoteModal(ticketItemId) {
 
 function showDiscountModal(preselectedTicketItemId = '') {
   const activeItems = store.getActiveItems();
-  const items = activeItems.filter(item => item.id !== GIFT_ARTICLE_ID || item.discountPercent);
+  const items = activeItems.filter(canDiscountItem);
   if (activeItems.length && (!items.length || (preselectedTicketItemId && !items.some(item => item.ticketItemId === preselectedTicketItemId)))) {
-    showToast('La tarjeta regalo se carga por el importe elegido.', 'warning');
+    showToast('Solo un administrador puede aplicar descuentos a tarjetas regalo.', 'warning');
     return;
   }
   if (items.length === 0) {
@@ -4974,8 +4985,10 @@ function showDiscountModal(preselectedTicketItemId = '') {
     return;
   }
 
+  document.querySelector('#db-toast.db-toast--success')?.remove();
   document.getElementById('ticket-discount-modal')?.remove();
-  const preselectedItem = items.find(item => item.ticketItemId === preselectedTicketItemId);
+  const preselectedItem = items.find(item => item.ticketItemId === preselectedTicketItemId)
+    || (items.length === 1 && hasGiftArticle(items) ? items[0] : null);
   const initialPercent = Number(preselectedItem?.discountPercent || 0);
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
@@ -4985,7 +4998,7 @@ function showDiscountModal(preselectedTicketItemId = '') {
       <div class="modal-header ticket-discount-header">
         <div>
           <h3>Descuento / Invitación</h3>
-          <p>Los articulos siguen en la comanda y en cocina.</p>
+          <p>${hasGiftArticle(items) ? 'El descuento reduce el cobro. La tarjeta conserva todo su saldo.' : 'Los artículos siguen en la comanda y en cocina.'}</p>
         </div>
         <button class="modal-close-btn" id="ticket-discount-close-btn" type="button" aria-label="Cerrar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
@@ -4997,7 +5010,7 @@ function showDiscountModal(preselectedTicketItemId = '') {
       <div class="ticket-discount-body">
         <label class="ticket-discount-select-all">
           <input type="checkbox" id="ticket-discount-select-all">
-          <span>Seleccionar toda la cuenta</span>
+          <span>${items.length === activeItems.length ? 'Seleccionar toda la cuenta' : 'Seleccionar artículos disponibles'}</span>
         </label>
 
         <div class="ticket-discount-items">
@@ -5014,10 +5027,10 @@ function showDiscountModal(preselectedTicketItemId = '') {
               : 'Sin modificadores';
             return `
               <label class="ticket-discount-item">
-                <input type="checkbox" value="${item.ticketItemId}" ${item.ticketItemId === preselectedTicketItemId ? 'checked' : ''}>
+                <input type="checkbox" value="${item.ticketItemId}" ${item === preselectedItem ? 'checked' : ''}>
                 <span class="ticket-discount-item-copy">
                   <strong>${escapeHtml(item.name)} <small>x${item.qty}</small></strong>
-                  <span class="ticket-discount-item-modifiers">${modifierSummary}</span>
+                  <span class="ticket-discount-item-modifiers">${item.id === GIFT_ARTICLE_ID ? `Saldo por tarjeta ${formatGiftMoney(Math.round(item.price * 100))}` : modifierSummary}</span>
                   ${item.note ? `<span class="ticket-discount-item-note">Nota: ${escapeHtml(item.note)}</span>` : ''}
                   <span class="ticket-discount-item-price">${store.getItemGrossTotal(item).toFixed(2)}&euro;</span>
                 </span>
@@ -5067,9 +5080,20 @@ function showDiscountModal(preselectedTicketItemId = '') {
   const close = () => modal.remove();
   const getSelectedIds = () => itemCheckboxes.filter(input => input.checked).map(input => input.value);
 
+  const updateGiftPreview = () => {
+    const percent = Number(percentInput.value);
+    itemCheckboxes.forEach((input, index) => {
+      const item = items[index];
+      if (item.id !== GIFT_ARTICLE_ID) return;
+      const preview = input.checked && percent > 0 && percent <= 100 ? { ...item, discountPercent: percent } : item;
+      const price = input.closest('label').querySelector('.ticket-discount-item-price');
+      price.textContent = 'A cobrar ' + formatGiftMoney(Math.round(store.getItemTotal(preview) * 100));
+    });
+  };
   const syncSelectAll = () => {
     selectAll.checked = itemCheckboxes.length > 0 && itemCheckboxes.every(input => input.checked);
     selectAll.indeterminate = itemCheckboxes.some(input => input.checked) && !selectAll.checked;
+    updateGiftPreview();
   };
   syncSelectAll();
 
@@ -5083,7 +5107,8 @@ function showDiscountModal(preselectedTicketItemId = '') {
     button.addEventListener('click', () => {
       const percent = Number(button.dataset.discountPercent || 0);
       percentInput.value = String(percent);
-      if (percent === 100) reasonInput.value = 'Invitación';
+      reasonInput.value = percent === 100 ? 'Invitación' : 'Descuento';
+      updateGiftPreview();
       modal.querySelectorAll('.ticket-discount-preset').forEach(item => item.classList.toggle('active', item === button));
     });
   });
@@ -5091,13 +5116,14 @@ function showDiscountModal(preselectedTicketItemId = '') {
     modal.querySelectorAll('.ticket-discount-preset').forEach(button => {
       button.classList.toggle('active', Number(button.dataset.discountPercent) === Number(percentInput.value));
     });
-    if (Number(percentInput.value) === 100) reasonInput.value = 'Invitación';
+    reasonInput.value = Number(percentInput.value) === 100 ? 'Invitación' : 'Descuento';
+    updateGiftPreview();
   });
 
   const applyDiscount = (remove = false) => {
     const selectedIds = getSelectedIds();
     if (selectedIds.length === 0) {
-      showToast('Selecciona al menos un articulo.', 'warning');
+      showToast('Selecciona al menos un artículo.', 'warning');
       return;
     }
     const percent = remove ? 0 : Number(percentInput.value);
@@ -5107,7 +5133,7 @@ function showDiscountModal(preselectedTicketItemId = '') {
     }
     close();
     if (store.applyDiscountToItems(selectedIds, percent, reasonInput.value) === false) { showToast('Selecciona unidades sin promoción para aplicar el descuento.', 'warning'); return; }
-    showToast(remove ? 'Descuento eliminado.' : (percent === 100 ? 'Articulos invitados.' : `Descuento del ${percent}% aplicado.`), 'success');
+    showToast(remove ? 'Descuento eliminado.' : (percent === 100 ? 'Invitación aplicada.' : `Descuento del ${percent}% aplicado.`), 'success');
   };
 
   modal.querySelector('#ticket-discount-close-btn').addEventListener('click', close);
@@ -5512,6 +5538,37 @@ function showReassignTableModal() {
   });
 }
 
+function confirmInvitation(items) {
+  const reviewed = structuredClone(items);
+  const gifts = reviewed.filter(item => item.id === GIFT_ARTICLE_ID);
+  const count = gifts.reduce((sum, item) => sum + item.qty, 0);
+  const value = gifts.reduce((sum, item) => sum + Math.round(item.price * 100) * item.qty, 0);
+  const message = count
+    ? `${count === 1 ? 'Se emitirá una tarjeta' : `Se emitirán ${count} tarjetas`} con ${formatGiftMoney(value)} de saldo real${count > 1 ? ' en total' : ''}.\nNo se cobrará nada.`
+    : 'Toda la cuenta está invitada. Se guardará el ticket a 0,00 € sin registrar ningún cobro.';
+  showConfirm('Cerrar invitación', message, async () => {
+    if (store.paymentInFlight) return;
+    if (!sameCheckoutItems(reviewed, store.getActiveItems()) || store.getActiveTicketTotal() > 0) {
+      showToast('La comanda ha cambiado. Revisa la invitación.', 'warning');
+      return;
+    }
+    try {
+      const tx = await store.payActiveTicket('Invitación', { payments: [] });
+      if (!tx) {
+        showToast(store.state.clubPromotionError || 'No se pudo cerrar la invitación.', 'error');
+        return;
+      }
+      isDrawerOpen = false;
+      refreshDrawerOverlay();
+      if (tx.giftOrderId) await openIssuedCards(tx.giftOrderId);
+      else showToast('Invitación registrada a 0 €.', 'success');
+      if (kdsCheckoutTableId) returnToKds();
+    } catch (error) {
+      showToast(error.message || 'No se pudo confirmar la invitación. Revisa Transacciones.', 'error');
+    }
+  }, kdsCheckoutTableId ? returnToKdsAccount : null, false, count ? 'Emitir sin cobro' : 'Aceptar');
+}
+
 // Modal de pago unificado y táctil
 function showPaymentModal(totalAmount) {
   const issuingGift = hasGiftArticle(store.getActiveItems());
@@ -5519,8 +5576,12 @@ function showPaymentModal(totalAmount) {
     showToast('Conecta el TPV e inicia sesión con tu PIN para emitir la tarjeta.', 'warning');
     return;
   }
-  if (store.getActiveItems().some(i => i.id === GIFT_ARTICLE_ID && (i.clubPromotion || i.discountPercent))) {
-    showToast('Retira el descuento de la tarjeta regalo para cargar su importe completo.', 'warning');
+  if (hasDiscountedGift(store.getActiveItems()) && store.state.auth.profile?.role !== 'admin') {
+    showToast('Solo un administrador puede emitir tarjetas regalo con descuento.', 'warning');
+    return;
+  }
+  if (store.getActiveItems().some(i => i.id === GIFT_ARTICLE_ID && i.clubPromotion)) {
+    showToast('Retira la promoción del Club de la tarjeta regalo.', 'warning');
     return;
   }
   if (!store.canProcessSales()) {
@@ -5529,12 +5590,7 @@ function showPaymentModal(totalAmount) {
   }
   if (totalAmount <= 0) {
     if (store.getActiveTicketDiscountTotal() <= 0) return;
-    showConfirm(
-      'Cerrar invitación',
-      'Toda la cuenta esta invitada. Se guardara el ticket con total 0,00 EUR y sin registrar ningun cobro.',
-      async () => { const tx=await store.payActiveTicket('Invitación', { payments: [] }); if(!tx)showToast(store.state.clubPromotionError||'No se pudo cerrar la invitación.','error');else { showToast('Cuenta cerrada a 0 €. Artículos registrados y promociones consumidas.','success'); if(kdsCheckoutTableId) returnToKds(); } },
-      kdsCheckoutTableId ? returnToKdsAccount : null
-    );
+    confirmInvitation(store.getActiveItems());
     return;
   }
 
@@ -5952,6 +6008,7 @@ function showPaymentModal(totalAmount) {
     if (transaction?.duplicatePrevented) {
       showToast('Esta comanda ya estaba cobrada. Se limpió la mesa sin registrar otra venta.', 'warning');
       isDrawerOpen = false;
+      refreshDrawerOverlay();
       stopGiftCardScanner();
       modal.remove();
       if (transaction.giftOrderId) await openIssuedCards(transaction.giftOrderId);
@@ -5988,6 +6045,7 @@ function showPaymentModal(totalAmount) {
     }
 
     isDrawerOpen = false;
+    refreshDrawerOverlay();
     stopGiftCardScanner();
     modal.remove();
     if (transaction.giftOrderId) await openIssuedCards(transaction.giftOrderId);
@@ -6048,7 +6106,7 @@ function showPaymentModal(totalAmount) {
 
   // ── 3. Estado Por Artículos
   const activeItems = store.getActiveItems();
-  const articleStocks = activeItems.map(item => {
+  const articleStocks = activeItems.filter(item => !issuingGift || store.getItemTotal(item) > 0).map(item => {
     let displayName = item.name;
     if (item.selectedOptions && item.selectedOptions.length > 0) {
       const optsStr = item.selectedOptions.map(o => `${o.qty}x ${o.name}`).join(', ');
@@ -6056,7 +6114,8 @@ function showPaymentModal(totalAmount) {
     }
     
     // Obtener precio total unitario del artículo con sus modificadores
-    const singleItemTotal = item.clubPromotion?.scope==='cart' ? store.getItemTotal(item)/item.qty : store.getItemTotal({ ...item, qty: 1 });
+    const singleItemTotal = item.clubPromotion?.scope === 'cart' || item.id === GIFT_ARTICLE_ID
+      ? store.getItemTotal(item) / item.qty : store.getItemTotal({ ...item, qty: 1 });
     
     return {
       ticketItemId: item.ticketItemId,
@@ -6125,7 +6184,14 @@ function showPaymentModal(totalAmount) {
     let sum = 0;
     articleStocks.forEach(stock => {
       const qty = articleSelections[stock.ticketItemId] || 0;
-      sum += stock.price * qty;
+      if (stock.id === GIFT_ARTICLE_ID) {
+        // Allocate any uneven cent once when the units are paid separately.
+        const remaining = Math.round(stock.price * stock.qtyRemaining * 100);
+        const after = Math.round(stock.price * (stock.qtyRemaining - qty) * 100);
+        sum += (remaining - after) / 100;
+      } else {
+        sum += stock.price * qty;
+      }
     });
     return parseFloat(sum.toFixed(2));
   };

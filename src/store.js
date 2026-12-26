@@ -3,7 +3,7 @@ import { fetchCheckoutTable, sameCheckoutItems, checkoutSnapshot } from './kdsCh
 import { promotionDiscount } from './clubPromotionMath.js';
 import { buildPaymentCorrection, paymentCorrectionSnapshot } from './paymentCorrection.js';
 import {clubServerEnabled, serverClubAction} from './clubServerTransport.js';
-import { GIFT_ARTICLE_ID, hasGiftArticle } from './giftArticle.js';
+import { GIFT_ARTICLE_ID, giftDiscountCents, hasDiscountedGift, hasGiftArticle } from './giftArticle.js';
 import { callPosGiftCard } from './posGiftCards.js';
 import {
   loadCatalog,
@@ -1827,7 +1827,8 @@ class Store {
     const refMm = String(reference.getMonth() + 1).padStart(2, '0');
     const refDd = String(reference.getDate()).padStart(2, '0');
     const referenceKey = `${refYyyy}-${refMm}-${refDd}`;
-    const giftDates = this.state.posGiftIssues.map(row => this.toLocalDateKey(new Date(row.created_at)));
+    const paidIssues = this.state.posGiftIssues.filter(row => row.tender);
+    const giftDates = paidIssues.map(row => this.toLocalDateKey(new Date(row.created_at)));
     const salesDates = [...new Set(this.state.transactions
       .filter(tx => tx.type !== 'refund')
       .map(tx => this.getTransactionDateKey(tx))
@@ -1842,7 +1843,7 @@ class Store {
         tx.type !== 'refund'
       );
 
-      const issueTimes = this.state.posGiftIssues.filter((row, i) => giftDates[i] === businessDate).map(row => Date.parse(row.created_at));
+      const issueTimes = paidIssues.filter((row, i) => giftDates[i] === businessDate).map(row => Date.parse(row.created_at));
       const latestSaleTime = Math.max(...daySales.map(tx => this.getTransactionDate(tx).getTime()), ...issueTimes);
       const latestClosure = this.getLatestCashClosure(businessDate);
       const latestClosureTime = latestClosure
@@ -2071,6 +2072,7 @@ class Store {
 
     const giftCents = { Efectivo: 0, SumUp: 0, BBVA: 0 };
     for (const row of this.state.posGiftIssues) {
+      if (!row.tender) continue;
       const when = new Date(row.created_at);
       if (this.toLocalDateKey(when) === date && when.getTime() > sinceTime && when.getTime() <= (options.untilTime ?? Infinity)) {
         giftCents[row.tender] += row.cents;
@@ -3209,6 +3211,10 @@ class Store {
       return null;
     }
     const checkout = this.kdsCheckout;
+    if (hasDiscountedGift(this.getActiveItems()) && this.state.auth.profile?.role !== 'admin') {
+      this.state.clubPromotionError = 'Solo un administrador puede emitir tarjetas regalo con descuento.';
+      return null;
+    }
     if (hasGiftArticle(this.getActiveItems()) && (!clubServerEnabled || !this.canUseExternalServices())) {
       this.state.clubPromotionError = 'Conecta el TPV para emitir la tarjeta regalo.';
       return null;
@@ -3391,6 +3397,7 @@ class Store {
     const result = await serverClubAction('finalize_sale', { transaction });
     if (result?.orderId !== transaction.id || !Array.isArray(result.funding)) throw Error('Revisa la emisión en Transacciones antes de repetir el cobro.');
     for (const movement of result.funding) this.recordGiftCardIssue(movement);
+    if (result.invitation) this.recordGiftCardIssue(result.invitation);
     if (!result.retail) return { id: transaction.id, giftOrderId: transaction.id, giftOnly: true };
     return { ...result.retail, fiscalData: mapFiscalDocument(result.fiscal) };
   }
@@ -3460,12 +3467,14 @@ class Store {
 
   applyDiscountToItems(ticketItemIds = [], percent = 0, reason = 'Descuento') {
     const selectedIds = new Set((ticketItemIds || []).filter(Boolean));
-    if (selectedIds.size === 0 || this.getActiveItems().some(i=>selectedIds.has(i.ticketItemId)&&i.clubPromotion)) return false;
+    const selected = this.getActiveItems().filter(item => selectedIds.has(item.ticketItemId));
+    if (!selected.length || selected.some(item => item.clubPromotion)) return false;
+    if (hasGiftArticle(selected) && this.state.auth.profile?.role !== 'admin') return false;
 
     const cleanPercent = Math.min(100, Math.max(0, Number(percent) || 0));
     const cleanReason = cleanPercent === 100 ? 'Invitación' : String(reason || 'Descuento').trim();
     const updateItems = (items = []) => items.map(item => {
-      if (!selectedIds.has(item.ticketItemId) || (item.id === GIFT_ARTICLE_ID && cleanPercent > 0)) return item;
+      if (!selectedIds.has(item.ticketItemId)) return item;
       if (cleanPercent <= 0) {
         const { discountPercent, discountReason, ...rest } = item;
         return rest;
@@ -3506,11 +3515,15 @@ class Store {
   getItemDiscountAmount(ticketItem) {
     if (ticketItem.clubPromotion) return promotionDiscount(ticketItem);
     const percent = Math.min(100, Math.max(0, Number(ticketItem.discountPercent || 0)));
+    if (ticketItem.id === GIFT_ARTICLE_ID) {
+      return giftDiscountCents(Math.round(ticketItem.price * 100), ticketItem.qty, percent) / 100;
+    }
     return this.getItemGrossTotal(ticketItem) * (percent / 100);
   }
   
   getItemTotal(ticketItem) {
-    return this.getItemGrossTotal(ticketItem) - this.getItemDiscountAmount(ticketItem);
+    const total = this.getItemGrossTotal(ticketItem) - this.getItemDiscountAmount(ticketItem);
+    return ticketItem.id === GIFT_ARTICLE_ID ? Math.round(total * 100) / 100 : total;
   }
 
   getActiveTicketGrossTotal() {

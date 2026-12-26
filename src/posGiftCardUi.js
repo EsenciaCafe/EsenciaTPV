@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { GIFT_SENDER } from './giftCardEmail.js';
 import './posGiftCard.css';
 
-const money = cents => (cents / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
+export const formatGiftMoney = cents => (cents / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
 
 function giftDialog(title, body) {
   const dialog = document.createElement('dialog');
@@ -95,7 +95,7 @@ export async function showGiftReceipt(load, send) {
         const paper = document.createElement('div');
         paper.className = 'gift-paper';
         paper.innerHTML = '<b>Esencia Café</b><span>Tarjeta regalo</span><strong></strong><canvas aria-hidden="true"></canvas><code></code><small>Presenta este código al pagar en Esencia.</small>';
-        paper.querySelector('strong').textContent = money(card.cents);
+        paper.querySelector('strong').textContent = formatGiftMoney(card.cents);
         paper.querySelector('code').textContent = card.code;
         const group = document.createElement('div');
         group.className = 'gift-delivery';
