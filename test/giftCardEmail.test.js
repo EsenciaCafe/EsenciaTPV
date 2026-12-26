@@ -59,7 +59,11 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.deepEqual(await openGift(db,token), {state:'active',code,cents:2500,balance:1700,design:'fiesta',dedication:request.dedication});
     assert.equal(messages[0].to,to);
     assert.equal(GIFT_SENDER,'esenciacafe.galletas@gmail.com');
-    assert.ok(msg.text.includes(code) && msg.text.includes('25,00') && msg.html.includes('cid:tarjeta-regalo'));
+    assert.ok(msg.text.includes('25,00') && msg.html.includes('cid:tarjeta-regalo'));
+    assert.ok(msg.text.includes(token) && msg.html.split(token).length===3);
+    assert.doesNotMatch(msg.html + msg.text, /cambia el diseño|elige tu diseño|guardar en el móvil|ES-0123-4567/i);
+    assert.match(msg.html, /toca la tarjeta para darle la vuelta/);
+    assert.throws(()=>giftCardMessage({...messages[0].card,viewToken:null}), /enlace privado/);
     assert.ok(msg.text.includes('17,00') && msg.subject.includes('17,00') && msg.html.includes('17,00'));
     const stored = await db.query('select recipient_email from tpv_bridge_private.gift_card_email_attempts where id=$1',[sent.attemptId]);
     assert.equal(stored.rows[0].recipient_email,to);

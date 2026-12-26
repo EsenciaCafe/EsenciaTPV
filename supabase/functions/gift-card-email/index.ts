@@ -1,7 +1,6 @@
 import pg from 'npm:pg@8.23.0';
 import { Buffer } from 'node:buffer';
 import nodemailer from 'npm:nodemailer@11.4.0';
-import QRCode from 'npm:qrcode@1.5.4';
 import jpeg from 'npm:jpeg-js@0.4.4';
 import { plates, paintGift } from '../../../src/giftPainter.js';
 import { createPinAuth } from '../../../integrations/club/server/auth.mjs';
@@ -32,7 +31,8 @@ const mailer = {
   async send({ password, to, card, attemptId }: GiftDelivery) {
     const body = giftCardMessage(card);
     const artwork = jpeg.decode(Buffer.from(plates[card.design],'base64'), {useTArray:true});
-    paintGift(artwork.data,card.design,card.cents,QRCode.create(card.code,{errorCorrectionLevel:'M'}).modules);
+    // The mail contains the front. The private page renders the QR on the back.
+    paintGift(artwork.data,card.design,card.cents,null);
     const picture = jpeg.encode(artwork,94).data;
     try {
       const info = await gmail(password).sendMail({

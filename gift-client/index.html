@@ -17,6 +17,8 @@
     <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="pin" viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 1 1 16 0c0 5-8 13-8 13Z"/><circle cx="12" cy="9" r="2.7"/></symbol>
     <symbol id="scan" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M4 12h16"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="rotate" viewBox="0 0 24 24"><path d="M5 8C-1 10 0 17 12 17s13-7 7-9 M9 13l4 4-4 4 M7 11V4h10v7"/></symbol>
     <symbol id="reload" viewBox="0 0 24 24"><path d="M20 5v6h-6m6-1a8 8 0 1 0-1 6"/></symbol>
   </svg>
   <header>
@@ -36,34 +38,51 @@
         <p class="label"><svg viewBox="0 0 34 34" aria-hidden="true"><path d="M17 0v34M0 17h34M5 5l24 24M5 29 29 5"/></svg> Tarjeta regalo</p>
         <h1>Regala un <em>buen día.</em></h1>
       </div>
-      <section class="collection" aria-label="Diseños de tarjeta">
+      <section class="postcard" aria-label="Tarjeta regalo">
         <div class="stage">
-          <button id="deck" type="button" aria-label="Ver una demostración de pago"></button>
+          <button id="card" type="button" aria-label="Girar la tarjeta para ver el QR" aria-pressed="false">
+            <span class="turn" aria-hidden="true">
+              <span class="face front">
+                <span class="fallback">Esencia Café</span>
+                <img id="cover" width="1024" height="640" draggable="false" alt="">
+              </span>
+              <span class="face back">
+                <span class="print">
+                  <span class="signature"></span>
+                  <span class="seal"></span>
+                  <span class="edition">Las Galletas</span>
+                </span>
+                <span id="qr"></span>
+                <span id="receipt" hidden>
+                  <svg aria-hidden="true"><use href="#tick"/></svg>
+                  <span>Saldo disponible</span>
+                  <strong id="remaining"></strong>
+                </span>
+              </span>
+            </span>
+          </button>
         </div>
-        <div class="selector">
-          <button class="round" id="prev" aria-label="Diseño anterior"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
-          <div class="caption">
-            <strong id="style" aria-live="polite"></strong>
-            <div id="dots" role="group" aria-label="Elegir diseño"></div>
-          </div>
-          <button class="round" id="next" aria-label="Diseño siguiente"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        <div class="caption">
+          <span id="hint"><svg aria-hidden="true"><use href="#rotate"/></svg><span>Toca la tarjeta para girarla</span></span>
+          <code hidden></code>
         </div>
       </section>
       <div class="actions">
         <div id="example">
-          <p>Elige tu diseño y pídenos la tarjeta en barra. Tú decides el importe y la dedicatoria.</p>
+          <p>En Esencia puedes regalar un desayuno con una dedicatoria. Pide tu tarjeta en barra.</p>
         </div>
         <div id="real" hidden>
           <blockquote hidden></blockquote>
           <div class="balance">Saldo disponible <strong></strong><button id="refresh" aria-label="Actualizar saldo"><svg aria-hidden="true"><use href="#reload"/></svg></button></div>
-          <p id="info" role="status"></p>
         </div>
+        <p id="change" role="status"></p>
+        <p id="info" role="status"></p>
         <button id="pay" class="primary"><svg aria-hidden="true"><use href="#scan"/></svg><span>Probar cómo se paga</span></button>
+        <button class="primary" id="simulate" hidden>Simular un pago de 5 €</button>
         <p id="sample-note" class="sub">Muestra de 25 € sin valor de canje</p>
-        <a id="save" hidden download="Tarjeta-Esencia.jpg"><svg aria-hidden="true"><path d="M12 2v13m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span>Guardar en el móvil</span></a>
       </div>
     </article>
-    <noscript>Activa JavaScript para ver los diseños. También puedes usar el código de tu correo.</noscript>
+    <noscript>Activa JavaScript para abrir la tarjeta y mostrar el QR en caja.</noscript>
   </main>
   <footer>
     <a href="https://maps.app.goo.gl/MLx2NdXCA6LpRxgu6"><svg aria-hidden="true"><use href="#pin"/></svg>Las Galletas · Tenerife</a>
@@ -74,35 +93,16 @@
       <path d="M0 13C216 13 263 104 596 70S977 92 1166 67Q1364 42 1440 4V108H0Z"/>
     </svg>
   </div>
-  <dialog id="ticket" aria-labelledby="ticketTitle">
-    <div class="ticket-head">
-      <span id="ticketTitle">Enseña el QR en caja</span>
-      <button class="close" aria-label="Cerrar pago"><svg aria-hidden="true"><use href="#x"/></svg></button>
-    </div>
-    <div class="ticket-body">
-      <div id="qr"></div>
-      <code></code>
-      <p id="change" role="status"></p>
-    </div>
-    <div class="stub">
-      <span id="balanceLabel">Saldo disponible</span>
-      <strong id="remaining"></strong>
-      <button class="primary" id="simulate">Simular un pago de 5 €</button>
-      <button id="update" hidden><svg aria-hidden="true"><use href="#reload"/></svg>Actualizar saldo</button>
-      <p class="sub" id="ticketInfo" role="status"></p>
-    </div>
-  </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
     <button class="close" aria-label="Cerrar ayuda"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="guideTitle">Cómo funciona</h2>
     <h3>Regala un desayuno</h3>
     <p>En Esencia Café, elige el importe, uno de los cuatro diseños y una dedicatoria. Enviamos la tarjeta por correo.</p>
-    <h3>Cuando vengas a Esencia</h3>
-    <p>Abre el enlace privado del correo y toca la tarjeta. Enseña el QR en caja. Si te sobra saldo, úsalo otro día.</p>
-    <h3>Guárdala en el móvil</h3>
-    <p>Desliza la tarjeta para elegir un diseño y pulsa «Guardar en el móvil». La imagen lleva el importe inicial y el QR. Consulta el saldo actualizado en tu enlace privado.</p>
-    <p>En iPhone puedes guardar la imagen en Fotos desde Archivos. En Google Wallet, si aparece «Otros» o «Foto», puedes importar el QR desde la imagen.</p>
-    <p class="sub">Guarda el enlace y la imagen solo para ti. Quien tenga el código podrá usar la tarjeta.</p>
+    <h3>Al pagar en caja</h3>
+    <p>Abre el enlace privado que recibiste por correo. Toca la tarjeta para darle la vuelta y enseña el QR. Si el lector no lo reconoce, dinos el código que aparece debajo.</p>
+    <h3>Para la próxima visita</h3>
+    <p>Si te queda saldo, puedes usarlo otro día. Vuelve al mismo enlace para consultar cuánto te queda.</p>
+    <p class="sub">Conserva el correo y no compartas tu enlace. Quien lo tenga podrá usar la tarjeta.</p>
     <a class="primary" href="https://maps.app.goo.gl/MLx2NdXCA6LpRxgu6">Cómo llegar a Esencia <svg aria-hidden="true"><use href="#arrow"/></svg></a>
   </dialog>
   <script type="module" src="./client.js"></script>
