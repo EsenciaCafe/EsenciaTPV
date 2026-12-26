@@ -27,6 +27,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
       create table tpv_bridge_private.pos_gift_cards(id uuid primary key,code text,staff_id text,balance int);`);
     const migration = new URL('../supabase/migrations/20261226211701_pos_gift_card_email.sql', import.meta.url);
     await db.exec(await readFile(migration, 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
     await db.query("insert into tpv_bridge_private.pos_gift_card_issues values ($1,2500,'TX-test')",[cardId]);
     await db.query("insert into tpv_bridge_private.pos_gift_cards values ($1,$2,'ana',1700)",[cardId,code]);
     await assert.rejects(run(request),/Falta conectar/);
@@ -61,5 +62,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     fault = null;
     assert.equal((await run({...failed,requestId:crypto.randomUUID()})).state,'sent');
     assert.equal((await db.query('select balance from tpv_bridge_private.pos_gift_cards')).rows[0].balance,1700);
+    await db.query("insert into tpv_bridge_private.pos_gift_card_voids(card_id,voided_cents,staff_id,terminal_id,reason) values ($1,1700,'ana','barra','test')",[cardId]);
+    await assert.rejects(run({...request,requestId:crypto.randomUUID()},admin),/anulada/);
   } finally { await db.close(); }
 });

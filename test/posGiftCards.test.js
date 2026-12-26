@@ -20,6 +20,8 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     await db.exec(await readFile(new URL('../supabase/migrations/20261226180758_pos_gift_cards.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226181133_private_gift_issue_reports.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226183903_pos_gift_article_checkout.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226211701_pos_gift_card_email.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
     const card = await call(issue);
     assert.equal((await call(issue)).code, card.code);
     assert.equal(normalizeGiftCode(card.code.toLowerCase().replaceAll('-', ' ')), card.code);
@@ -166,8 +168,62 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     const oddCents = await asAdmin(rounded);
     assert.equal(oddCents.funding[0].cents,251);
     assert.equal((await call({action:'sale_cards',orderId:rounded.id}))[0].cents,503);
+    const manage = input => giftCardOperation(db, {...admin,employeeId:'responsable'}, input);
+    const list = (options = {}) => manage({action:'list_cards',...options});
+    const page = await list();
+    assert.ok(!JSON.stringify(page).includes(freeCards[0].code));
+    assert.equal(page.count,12);
+    assert.equal(page.outstanding,10503);
+    assert.equal((await list({filter:'spent'})).cards[0].id,issue.requestId);
+    assert.equal((await list({filter:'invited'})).count,4);
+    assert.equal((await list({search:reducedCards[0].code})).cards[0].discount,20);
+    await assert.rejects(list({search:'%'}),/código/);
+    await assert.rejects(list({page:-1}),/filtros/);
+    const code = freeCards[0].code;
+    const entry = (await list({search:code.toLowerCase()})).cards[0];
+    assert.equal(entry.ending,code.slice(-9));
+    const cancel = {action:'void_test',cardId:entry.id,last4:code.slice(-4),expectedBalance:1000};
+    for (const role of ['cashier','manager']) {
+      for (const input of [{action:'list_cards'},cancel]) {
+        await assert.rejects(giftCardOperation(db,{...staff,role},{...input,role:'admin'}),/administrador/);
+      }
+    }
+    await assert.rejects(manage({...cancel,last4:cancel.last4==='0000'?'ABCD':'0000'}),/coinciden/);
+    await db.query("insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state) values(gen_random_uuid(),$1,'prueba','ana','sending')",[entry.id]);
+    await assert.rejects(manage(cancel),/enviando/);
+    await db.exec("update tpv_bridge_private.gift_card_email_attempts set state='sent'");
+    const debit = async saleId => ({method:'Tarjeta Regalo',provider:'Esencia',amount:3,externalRef:
+      (await call({action:'authorize',saleId,code,cents:300})).activityId});
+    const paidSale = 'TX-'+crypto.randomUUID(), pendingSale = 'TX-'+crypto.randomUUID();
+    const pending = await debit(pendingSale);
+    await sell(paidSale,'cafe-antes',await debit(paidSale));
+    await assert.rejects(manage(cancel),/saldo ha cambiado/);
+    cancel.expectedBalance = 700;
+    const sumBefore = await call({action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)});
+    assert.deepEqual(await manage(cancel),{voidedCents:700,alreadyVoided:false});
+    assert.deepEqual(await manage(cancel),{voidedCents:700,alreadyVoided:true});
+    await assert.rejects(sell(pendingSale,'otro-cafe',pending),/saldo/);
+    await assert.rejects(call({action:'lookup',code}),/anulada/);
+    await assert.rejects(debit(pendingSale),/anulada/);
+    const remaining = await call({action:'sale_cards',orderId:invitation.id});
+    assert.equal(remaining.length,1);
+    assert.equal(remaining[0].code,freeCards[1].code);
+    const voided = (await list({filter:'voided'})).cards;
+    assert.equal(voided.length,1);
+    assert.equal(voided[0].voidedCents,700);
+    assert.equal(voided[0].balance,0);
+    assert.equal((await list()).outstanding,page.outstanding-1000);
+    assert.deepEqual(await call({action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)}),sumBefore);
+    const other = (await list({search:freeCards[1].code})).cards[0];
+    await manage({...cancel,cardId:other.id,last4:other.ending.slice(-4),expectedBalance:1000});
+    await assert.rejects(call({action:'sale_cards',orderId:invitation.id}),/anuladas/);
+    for(let i=0;i<16;i++) await call({...issue,requestId:crypto.randomUUID()});
+    const first = await list(), second = await list({page:1});
+    assert.equal(first.count,28);
+    assert.equal(new Set([...first.cards,...second.cards].map(c=>c.id)).size,28);
     await db.exec('set role anon');
     await assert.rejects(db.query('select * from tpv_bridge_private.pos_gift_card_issues'), /permission/);
     await assert.rejects(db.query('select code from tpv_bridge_private.pos_gift_cards'), /permission/);
+    await assert.rejects(db.query('select * from tpv_bridge_private.pos_gift_card_voids'), /permission/);
   } finally { await db.close(); }
 });

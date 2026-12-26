@@ -8,6 +8,14 @@ async page => {
   const mailRequests = [], sentTo = 'regalo@example.test';
   let senderConfigured = false;
   const giftId = 'esencia-tarjeta-regalo';
+  const cards = [
+    {id:'test',ending:'4EDD-0F5A',cents:2500,balance:1800,discount:100},
+    {id:'sale',ending:'E5AA-13BC',cents:5000,balance:5000,discount:0},
+    {id:'discount',ending:'221B-3232',cents:2000,balance:800,discount:20},
+    {id:'spent',ending:'6BE2-881A',cents:1000,balance:0,discount:0},
+    {id:'void',ending:'8EEF-B003',cents:2500,balance:0,discount:100,voidedAt:'2026-12-19T13:02:00Z',voidedCents:2500}
+  ].map((card,i)=>({createdAt:'2026-12-'+(22-i)+'T12:15:05Z',voidedCents:0,...card}));
+  let voidCalls = 0, failList = false;
   await page.context().routeWebSocket('**', socket => socket.close());
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -54,6 +62,18 @@ async page => {
     if (url.pathname.endsWith('/pos-gift-cards')) {
       const input = req.postDataJSON();
       if (input.action === 'issue') throw Error('Emisión independiente inesperada');
+      if (input.action === 'list_cards') {
+        if (failList) return route.fulfill({status:400,json:{error:'No se pudo consultar la lista.'}});
+        const found = cards.filter(c=>c.ending.endsWith(input.search.toUpperCase()) &&
+          (input.filter==='all'||(input.filter==='voided'&&c.voidedAt)||(input.filter==='available'&&c.balance)));
+        data = {count:found.length,pageSize:25,outstanding:found.reduce((s,c)=>s+c.balance,0),cards:found};
+      }
+      if (input.action === 'void_test') {
+        if (input.cardId!=='test' || input.last4.toUpperCase()!=='0F5A' || input.expectedBalance!==1800) throw Error('Anulación incorrecta');
+        voidCalls++;
+        Object.assign(cards[0],{balance:0,voidedAt:'2026-12-26T17:10:00Z',voidedCents:1800});
+        data = {voidedCents:1800,alreadyVoided:false};
+      }
       if (input.action === 'sale_cards') {
         if (!giftOrder || input.orderId !== giftOrder.id) throw Error('Emisión sin ticket cobrado');
         if (++receiptCalls === 1) return route.abort('failed');
@@ -180,6 +200,50 @@ async page => {
   if (authorized.cents !== 300 || sale.id !== authorized.saleId || sale.payments[0].provider !== 'Esencia' || JSON.stringify(sale).includes(code)) {
     throw Error('Canje incorrecto');
   }
+  await page.locator('[data-tab="transacciones"]').click();
+  await page.locator('#gift-register-open').click();
+  const register = page.locator('.gift-register');
+  await register.getByText('76,00 €').waitFor();
+  await page.screenshot({path:'output/playwright/gift-register-desktop.png',animations:'disabled'});
+  await page.setViewportSize({width:390,height:844});
+  await page.screenshot({path:'output/playwright/gift-register-mobile.png',animations:'disabled'});
+  if (await register.evaluate(el=>el.scrollWidth>el.clientWidth||el.querySelector('.gr-rows').scrollWidth>el.querySelector('.gr-rows').clientWidth)) throw Error('Listado desbordado');
+  await register.getByText(/6BE2-881A/).click();
+  if (await register.locator('[data-start]').isVisible()) throw Error('Anulación de tarjeta agotada');
+  await register.locator('[data-back]').click();
+  const find = register.getByRole('searchbox');
+  await find.fill('ffff');
+  await register.getByText(/No hay tarjetas/).waitFor();
+  await find.fill('0f5a');
+  await register.getByRole('button',{name:/4EDD-0F5A/}).click();
+  await register.getByText('7,00 €',{exact:true}).waitFor();
+  await register.locator('[data-start]').click();
+  await register.locator('form input').fill('0123');
+  if (await register.locator('.gr-confirm').isEnabled()) throw Error('Aceptó una confirmación errónea');
+  await register.locator('[data-cancel]').click();
+  if (voidCalls) throw Error('Se anuló sin confirmación');
+  await register.locator('[data-start]').click();
+  await register.locator('form input').fill('0f5a');
+  await page.screenshot({path:'output/playwright/gift-register-confirm.png',animations:'disabled'});
+  await register.locator('.gr-confirm').click();
+  await register.getByText(/Saldo retirado/).waitFor();
+  await find.fill('');
+  await register.locator('select').selectOption('voided');
+  await register.getByText('2 tarjetas').waitFor();
+  await register.getByRole('button',{name:/4EDD-0F5A/}).click();
+  await register.getByText(/Anulada como prueba el/).waitFor();
+  if (await register.locator('[data-start]').isVisible() || voidCalls!==1) throw Error('Anulación duplicada');
+  await register.locator('[data-back]').click();
+  failList = true;
+  await register.locator('[data-refresh]').click();
+  await register.getByText(/No se pudo consultar/).waitFor();
+  failList = false;
+  await register.locator('select').selectOption('all');
+  await register.getByText('58,00 €').waitFor();
+  await page.keyboard.press('Escape');
+  await register.waitFor({state:'detached'});
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator('[data-tab="inicio"]').click();
   await page.evaluate(async id => {
     const moduleUrl = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/store.js').name;
     const {store} = await import(moduleUrl);
@@ -191,5 +255,7 @@ async page => {
   if (await page.locator('.ticket-discount-btn').count()) throw Error('Descuento de tarjeta visible sin ser administrador');
   await page.locator('#split-discount-btn').click();
   await page.locator('#db-toast').getByText(/Solo un administrador/).waitFor();
-  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, redeemedCents: authorized.cents };
+  await page.locator('[data-tab="transacciones"]').click();
+  if (await page.locator('#gift-register-open').count()) throw Error('Listado visible sin ser administrador');
+  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, redeemedCents: authorized.cents, voidCalls };
 }

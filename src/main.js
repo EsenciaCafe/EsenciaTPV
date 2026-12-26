@@ -41,6 +41,7 @@ import {
 } from './squareGiftCards.js';
 import { callGiftMail, callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
 import { configureGiftMail, formatGiftMoney, selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
+import { showGiftRegister } from './giftRegister.js';
 import { GIFT_ARTICLE_ID, hasDiscountedGift, hasGiftArticle } from './giftArticle.js';
 import { createOrderFingerprint } from './orderIdentity.js';
 import {
@@ -1184,6 +1185,13 @@ function renderTransaccionesView(state) {
           ${activeFilter !== 'all' ? `<span>${escapeHtml(filterLabel)}</span>` : ''}
         </button>
       </div>
+      ${clubServerEnabled && state.auth.profile?.role === 'admin' ? `
+        <button type="button" class="gift-register-open" id="gift-register-open">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+            <rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 11h20M10 5v14M10 11C1 10 8 4 10 11c2-7 9-1 0 0z"/>
+          </svg>
+          Tarjetas regalo <small>Todas las fechas</small><span aria-hidden="true">›</span>
+        </button>` : ''}
       <div class="tx-date-selector" aria-label="Seleccionar día de transacciones">
         <button class="tx-date-step" id="tx-date-prev" type="button" aria-label="Día anterior" title="Día anterior">
           <span aria-hidden="true">&larr;</span>
@@ -7944,6 +7952,18 @@ function setupEventListeners(container) {
     });
   });
 
+  container.querySelector('#gift-register-open')?.addEventListener('click', () => {
+    const profile = store.state.auth.profile;
+    if (profile?.role !== 'admin') return;
+    const allowed = () => store.state.auth.profile?.id === profile.id && store.state.auth.profile?.role === 'admin';
+    const dialog = showGiftRegister(async input => {
+      await clubPinBridge?.ready();
+      if (!allowed()) throw Error('Vuelve a entrar con tu PIN de administrador.');
+      return callPosGiftCard(profile.id, input);
+    });
+    const unsubscribe = store.subscribe(() => { if (!allowed()) dialog.close(); });
+    dialog.addEventListener('close', unsubscribe, {once:true});
+  });
   container.querySelectorAll('[data-gift-order]').forEach(button => {
     button.onclick = () => openIssuedCards(button.dataset.giftOrder);
   });

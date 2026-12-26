@@ -3,7 +3,63 @@ import { randomBytes } from 'node:crypto';
 const centsValid = n => Number.isInteger(n) && n > 0 && n <= 2147483647;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
+const pageSize = 25;
+
+async function listCards(db, { filter = 'all', search = '', page = 0 }) {
+  const suffix = String(search).trim().toUpperCase().replace(/[\s-]/g, '').replace(/^ES/, '');
+  if (!/^[0-9A-F]{0,20}$/.test(suffix)) throw Error('Busca por el final del código o por el código completo.');
+  if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(page * pageSize) ||
+      !['all','available','spent','voided','invited'].includes(filter)) throw Error('Revisa los filtros.');
+  // Never send the bearer code in a directory response, even to administrators.
+  const { rows } = await db.query(`with cards as (
+    select c.id, right(c.code,9) as ending, i.created_at as "createdAt", i.cents, c.balance,
+      v.created_at as "voidedAt", coalesce(v.voided_cents,0) as "voidedCents",
+      coalesce((select (d->>'percent')::numeric from jsonb_array_elements(o.result->'discounts') d
+        where d->>'lineId'=i.line_id limit 1),0) as discount
+    from tpv_bridge_private.pos_gift_card_issues i
+    join tpv_bridge_private.pos_gift_cards c using (id)
+    left join tpv_bridge_private.gift_orders o on o.id=i.order_id
+    left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
+    where $1::text='' or replace(c.code,'-','') like '%' || $1
+  )
+  select *, count(*) over() as matches, sum(balance) over() as outstanding
+    from cards where $2='all' or ($2='available' and balance>0)
+      or ($2='spent' and balance=0 and "voidedAt" is null)
+      or ($2='voided' and "voidedAt" is not null) or ($2='invited' and discount=100)
+    order by "createdAt" desc,id desc limit $3 offset $4`, [suffix,filter,pageSize,page*pageSize]);
+  return {
+    count: Number(rows[0]?.matches || 0), outstanding: Number(rows[0]?.outstanding || 0), pageSize,
+    cards: rows.map(({matches, outstanding, discount, ...card}) => ({...card,discount:Number(discount)}))
+  };
+}
+
+async function voidTestCard(db, staff, { cardId, last4, expectedBalance }) {
+  if (!uuid.test(cardId) || !centsValid(expectedBalance) || typeof last4 !== 'string' || !/^[0-9A-F]{4}$/i.test(last4)) {
+    throw Error('Comprueba los cuatro últimos caracteres de la tarjeta.');
+  }
+  return db.transaction(async tx => {
+    // The fiscal debit locks the same row and requires a sufficient positive balance.
+    const card = (await tx.query(`select balance, right(code,4) as ending from tpv_bridge_private.pos_gift_cards
+      where id=$1 for update`,[cardId])).rows[0];
+    if (!card || card.ending !== last4.toUpperCase()) throw Error('Los cuatro últimos caracteres no coinciden.');
+    const prior = (await tx.query('select voided_cents from tpv_bridge_private.pos_gift_card_voids where card_id=$1',[cardId])).rows[0];
+    if (prior) return {voidedCents:prior.voided_cents, alreadyVoided:true};
+    if (card.balance !== expectedBalance) throw Error('El saldo ha cambiado. Actualiza la lista antes de continuar.');
+    const pending = await tx.query(`select 1 from tpv_bridge_private.gift_card_email_attempts
+      where card_id=$1 and state='sending' and created_at > now() - interval '2 minutes' limit 1`, [cardId]);
+    if (pending.rows.length) throw Error('Se está enviando la tarjeta por correo. Espera a que termine el envío.');
+    await tx.query(`insert into tpv_bridge_private.pos_gift_card_voids(card_id,voided_cents,staff_id,terminal_id,reason)
+      values ($1,$2,$3,$4,'test')`, [cardId,card.balance,staff.employeeId,staff.terminalId]);
+    await tx.query('update tpv_bridge_private.pos_gift_cards set balance=0 where id=$1',[cardId]);
+    return {voidedCents:card.balance, alreadyVoided:false};
+  });
+}
+
 export async function giftCardOperation(db, staff, input) {
+  if (input.action === 'list_cards' || input.action === 'void_test') {
+    if (staff.role !== 'admin') throw Error('Solo un administrador puede gestionar las tarjetas regalo.');
+    return input.action === 'list_cards' ? listCards(db, input) : voidTestCard(db, staff, input);
+  }
   if (input.action === 'report') {
     const from = Date.parse(input.from), to = Date.parse(input.to);
     if (!Number.isFinite(to - from) || to <= from || to - from > 32 * 86400000) throw Error('Período de cierre no válido.');
@@ -20,11 +76,14 @@ export async function giftCardOperation(db, staff, input) {
       order by created_at,id`, [new Date(from).toISOString(), new Date(to).toISOString(), staff.employeeId, staff.role === 'admin'])).rows;
   }
   if (input.action === 'sale_cards') {
-    const { rows } = await db.query(`select c.code,i.cents,i.created_at as "createdAt" from tpv_bridge_private.pos_gift_card_issues i
+    const { rows } = await db.query(`select case when v.card_id is null then c.code end as code,i.cents,i.created_at as "createdAt" from tpv_bridge_private.pos_gift_card_issues i
       join tpv_bridge_private.pos_gift_cards c using(id)
+      left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
       where i.order_id=$1 and (c.staff_id=$2 or $3) order by i.line_id,i.unit`, [input.orderId, staff.employeeId, staff.role === 'admin']);
-    if (!rows.length) throw Error('Entra con el PIN de quien cobró la tarjeta o de un encargado.');
-    return rows;
+    if (!rows.length) throw Error('Entra con el PIN de quien cobró la tarjeta o de un administrador.');
+    const valid = rows.filter(row => row.code);
+    if (!valid.length) throw Error('Todas las tarjetas de esta emisión están anuladas.');
+    return valid;
   }
   if (input.action === 'issue') {
     const { requestId, cents, tender } = input;
@@ -33,14 +92,16 @@ export async function giftCardOperation(db, staff, input) {
     }
     return db.transaction(async tx => {
       await tx.query('select pg_advisory_xact_lock(hashtext($1))', ['gift-issue:' + requestId]);
-      const { rows } = await tx.query(`select i.*, c.code, c.staff_id, c.terminal_id
+      const { rows } = await tx.query(`select i.*, c.code, c.staff_id, c.terminal_id, v.card_id as voided
         from tpv_bridge_private.pos_gift_card_issues i join tpv_bridge_private.pos_gift_cards c using (id)
+        left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
         where i.id=$1`, [requestId]);
       if (rows.length) {
         const old = rows[0];
         if (old.cents !== cents || old.tender !== tender || old.staff_id !== staff.employeeId || old.terminal_id !== staff.terminalId) {
           throw Error('Esta emisión ya está registrada con otros datos.');
         }
+        if (old.voided) throw Error('Esta tarjeta está anulada.');
         return { code: old.code, cents, tender, createdAt: old.created_at };
       }
       const code = 'ES-' + randomBytes(10).toString('hex').toUpperCase().match(/.{4}/g).join('-');
@@ -56,8 +117,10 @@ export async function giftCardOperation(db, staff, input) {
     throw Error('Código de tarjeta Esencia no válido.');
   }
   const { rows: [card] } = await db.query(
-    'select id,balance from tpv_bridge_private.pos_gift_cards where code=$1', [input.code]);
+    `select c.id,c.balance,v.card_id as voided from tpv_bridge_private.pos_gift_cards c
+      left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id where c.code=$1`, [input.code]);
   if (!card) throw Error('Tarjeta Esencia no encontrada.');
+  if (card.voided) throw Error('Esta tarjeta está anulada.');
   const giftCard = { gan: input.code, last4: input.code.slice(-4), balance: card.balance / 100, state: 'ACTIVE' };
   if (input.action === 'lookup') return { giftCard };
   if (!centsValid(input.cents) || typeof input.saleId !== 'string' || !/^TX-[a-zA-Z0-9-]{8,90}$/.test(input.saleId)) {

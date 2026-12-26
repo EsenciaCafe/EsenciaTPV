@@ -38,10 +38,14 @@ export async function giftMailOperation(db, staff, input, mailer) {
     join tpv_bridge_private.pos_gift_card_issues i using(id)
     where i.order_id=$1 and c.code=$2 and (c.staff_id=$3 or $4)`,
     [input.orderId,input.code,staff.employeeId,staff.role === 'admin'])).rows[0];
-  if (!card) throw new MailNotice('Consulta la tarjeta con el PIN de quien la cobró o de un encargado.');
+  if (!card) throw new MailNotice('Consulta la tarjeta con el PIN de quien la cobró o de un administrador.');
   const recipientKey = createHash('sha256').update(email.toLowerCase()).digest('hex');
   const reservation = await db.transaction(async tx => {
-    await tx.query('select pg_advisory_xact_lock(hashtext($1))', ['gift-mail:' + card.id]);
+    // Serialize the send reservation with a possible cancellation of this card.
+    await tx.query('select id from tpv_bridge_private.pos_gift_cards where id=$1 for update', [card.id]);
+    if ((await tx.query('select 1 from tpv_bridge_private.pos_gift_card_voids where card_id=$1', [card.id])).rows.length) {
+      throw new MailNotice('Esta tarjeta está anulada y no se puede enviar.');
+    }
     const previous = (await tx.query('select * from tpv_bridge_private.gift_card_email_attempts where id=$1', [input.requestId])).rows[0];
     if (previous) {
       if (previous.card_id !== card.id || previous.recipient_key !== recipientKey) throw new MailNotice('La referencia de envío corresponde a otra tarjeta o dirección.');
