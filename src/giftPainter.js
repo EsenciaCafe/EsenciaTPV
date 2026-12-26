@@ -36,10 +36,11 @@ export function paintGift(data, design, cents, modules) {
     }
     x += (letter.w-6)*scale;
   }
-  // Four clear modules on all sides. Never create a usable QR for a preview.
-  const side = 248, left = 80, top = 327;
-  const step = modules ? Math.floor(side/(modules.size+8)) : 0;
-  const inset = modules ? Math.floor((side-step*modules.size)/2) : 0;
+  // The cover keeps its bow. Only a redeemable offline copy needs a QR.
+  if (!modules) return;
+  const side = 276, left = 66, top = 315;
+  const step = Math.floor(side/(modules.size+8));
+  const inset = Math.floor((side-step*modules.size)/2);
   for(let y=0;y<side;y++) for(let x=0;x<side;x++) {
     const cornerX = Math.max(0,20-x,x-side+21), cornerY = Math.max(0,20-y,y-side+21);
     if (cornerX**2+cornerY**2 > 400) continue;

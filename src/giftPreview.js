@@ -2,7 +2,7 @@ import QRCode from 'qrcode';
 import { giftStyles } from './giftDesign.js';
 
 const backgrounds = new Map();
-export async function giftImage(style, cents, code) {
+export async function giftImage(style, cents, code, {cover=false}={}) {
   const {plates,paintGift} = await import('./giftPainter.js');
   if (!backgrounds.has(style)) {
     const art = new Image();
@@ -17,7 +17,9 @@ export async function giftImage(style, cents, code) {
   const pixels=ctx.getImageData(0,0,1024,640);
   paintGift(pixels.data,style,cents,code ? QRCode.create(code,{errorCorrectionLevel:'M'}).modules : null);
   ctx.putImageData(pixels,0,0);
-  if (!code) {
+  if (!code && !cover) {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(88,347,232,196);
     ctx.fillStyle = '#38291d';
     ctx.textAlign='center';
     ctx.font='74px Georgia, serif';
