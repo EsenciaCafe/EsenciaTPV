@@ -39,8 +39,8 @@ import {
   lookupSquareGiftCard,
   redeemSquareGiftCard
 } from './squareGiftCards.js';
-import { callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
-import { selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
+import { callGiftMail, callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
+import { configureGiftMail, selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
 import { GIFT_ARTICLE_ID, hasGiftArticle } from './giftArticle.js';
 import { createOrderFingerprint } from './orderIdentity.js';
 import {
@@ -873,10 +873,11 @@ function addCatalogArticle(itemId, name) {
 }
 
 function openIssuedCards(orderId) {
+  const staffId = store.state.auth.profile?.id;
   return showGiftReceipt(async () => {
     await clubPinBridge?.ready();
-    return callPosGiftCard(store.state.auth.profile?.id, { action: 'sale_cards', orderId });
-  });
+    return callPosGiftCard(staffId, { action: 'sale_cards', orderId });
+  }, input => callGiftMail(staffId, { ...input, action: 'send', orderId }));
 }
 
 function renderAtajosView(state) {
@@ -1714,6 +1715,11 @@ function renderAjustesView(state) {
       store.canCloseCash() ? `
           <button class="settings-tree-item" id="settings-to-cierre">
             <span>Cierre de Caja</span>
+            ${chevron}
+          </button>` : '',
+      clubServerEnabled && state.auth.profile?.role === 'admin' ? `
+          <button class="settings-tree-item" id="settings-gift-mail">
+            <span>Correo de tarjetas regalo</span>
             ${chevron}
           </button>` : '',
       customerInvoicesEnabled && canManageInvoiceLinks() ? `
@@ -8554,6 +8560,11 @@ function setupEventListeners(container) {
 
   const toFidelidadBtn = container.querySelector('#settings-to-fidelidad');
   container.querySelector('#settings-invoice-customers')?.addEventListener('click', () => openInvoiceDirectory(invoiceAccess()));
+  container.querySelector('#settings-gift-mail')?.addEventListener('click', async () => {
+    const staffId = store.state.auth.profile?.id;
+    await clubPinBridge?.ready();
+    configureGiftMail(input => callGiftMail(staffId, input));
+  });
 
   container.querySelector('#club-courtesy')?.addEventListener('click', showClubCourtesy);
   container.querySelector('#club-open-team')?.addEventListener('click', showClubPanel);

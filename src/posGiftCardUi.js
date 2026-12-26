@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import { GIFT_SENDER } from './giftCardEmail.js';
 import './posGiftCard.css';
 
 const money = cents => (cents / 100).toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });
@@ -32,11 +33,56 @@ export function selectGiftAmount(onAdd) {
   };
 }
 
-export async function showGiftReceipt(load) {
+function recipientForm(card, send) {
+  const form = document.createElement('form');
+  form.className = 'gift-email-form';
+  form.autocomplete = 'off';
+  form.innerHTML = `<label>Correo del destinatario<input name="recipient" class="editor-form-input"
+    type="email" placeholder="nombre@ejemplo.com" maxlength="254" inputmode="email" autocapitalize="none" spellcheck="false" required></label>
+    <button class="btn btn-primary" type="submit">Enviar por correo</button><p role="status" aria-live="polite"></p>`;
+  const recipient = form.elements.recipient, button = form.querySelector('button'), status = form.querySelector('[role=status]');
+  let requestId, repeatOf;
+  recipient.oninput = () => {
+    requestId = repeatOf = undefined;
+    status.textContent = '';
+    button.textContent = 'Enviar por correo';
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    const to = recipient.value.trim();
+    button.disabled = recipient.disabled = true;
+    status.textContent = 'Consultando el envío…';
+    requestId ||= crypto.randomUUID();
+    try {
+      const result = await send({ code: card.code, to, requestId, repeatOf });
+      if (result.state === 'sent' || result.state === 'unknown') {
+        status.textContent = result.state === 'sent' ? `Enviada a ${to}.` : 'Gmail no confirmó el resultado. Comprueba si el destinatario la ha recibido antes de reenviarla.';
+        repeatOf = result.attemptId;
+        requestId = undefined;
+        button.textContent = 'Reenviar por correo';
+      } else if (result.state === 'sending') {
+        status.textContent = 'Envío en curso. Puedes consultar su estado.';
+        button.textContent = 'Consultar envío';
+      } else {
+        status.textContent = 'Gmail no aceptó el envío. Revisa la dirección y la conexión de correo en Ajustes.';
+        requestId = repeatOf = undefined;
+        button.textContent = 'Reintentar envío';
+      }
+    } catch (error) {
+      status.textContent = error instanceof TypeError || error.name === 'TimeoutError'
+        ? 'Se perdió la conexión. Consulta el envío con la misma dirección.' : error.message;
+      button.textContent = 'Volver a intentar';
+    } finally { button.disabled = recipient.disabled = false; }
+  };
+  return form;
+}
+
+export async function showGiftReceipt(load, send) {
   if (document.querySelector('.gift-sale')) return;
   const dialog = giftDialog('Tarjeta regalo', `<p role="status" aria-live="polite">Buscando la tarjeta emitida…</p>
     <section data-cards></section><button class="btn btn-secondary" data-retry hidden>Volver a consultar</button>
-    <button class="btn btn-primary" data-print hidden>Imprimir</button>`);
+    <button class="btn btn-secondary" data-print hidden>Imprimir</button>`);
   const get = selector => dialog.querySelector(selector);
   const closed = new Promise(resolve => dialog.addEventListener('close', resolve, { once: true }));
   async function fetchCards() {
@@ -51,7 +97,10 @@ export async function showGiftReceipt(load) {
         paper.innerHTML = '<b>Esencia Café</b><span>Tarjeta regalo</span><strong></strong><canvas aria-hidden="true"></canvas><code></code><small>Presenta este código al pagar en Esencia.</small>';
         paper.querySelector('strong').textContent = money(card.cents);
         paper.querySelector('code').textContent = card.code;
-        get('[data-cards]').append(paper);
+        const group = document.createElement('div');
+        group.className = 'gift-delivery';
+        group.append(paper, recipientForm(card, send));
+        get('[data-cards]').append(group);
         try { await QRCode.toCanvas(paper.querySelector('canvas'), card.code, { width: 160, margin: 3 }); }
         catch { paper.querySelector('canvas').hidden = true; }
       }
@@ -67,4 +116,38 @@ export async function showGiftReceipt(load) {
   get('[data-retry]').onclick = fetchCards;
   void fetchCards();
   await closed;
+}
+
+export async function configureGiftMail(call) {
+  if (document.querySelector('.gift-sale')) return;
+  const dialog = giftDialog('Correo de tarjetas regalo', `<form autocomplete="off">
+    <p>Remitente<br><strong>${GIFT_SENDER}</strong></p>
+    <label>Contraseña de aplicación de Google<input class="editor-form-input" type="password" name="password"
+      required maxlength="32" autocomplete="new-password" spellcheck="false"></label>
+    <a target="_blank" rel="noopener noreferrer" href="https://myaccount.google.com/apppasswords?authuser=${encodeURIComponent(GIFT_SENDER)}">Crear contraseña de aplicación en Google</a>
+    <button type="submit" class="btn btn-primary">Conectar Gmail</button><p role="status" aria-live="polite"></p></form>`);
+  const form = dialog.querySelector('form'), button = form.querySelector('button'), status = form.querySelector('[role=status]');
+  let edited = false;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (button.disabled) return;
+    edited = true;
+    button.disabled = true;
+    status.textContent = 'Verificando la conexión con Gmail…';
+    const password = form.elements.password.value;
+    form.elements.password.value = '';
+    try {
+      await call({ action: 'configure', password });
+      status.textContent = 'Cuenta conectada. Ya puedes enviar las tarjetas desde caja.';
+      button.textContent = 'Actualizar conexión';
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
+  try {
+    const { connected } = await call({ action: 'status' });
+    if (!edited) {
+      status.textContent = connected ? 'Cuenta configurada.' : 'Pendiente de conectar.';
+      if (connected) button.textContent = 'Actualizar conexión';
+    }
+  } catch (error) { if (!edited) status.textContent = error.message; }
 }

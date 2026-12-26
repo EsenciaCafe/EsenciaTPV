@@ -3,6 +3,8 @@ async page => {
   const profile = { id: 'gift-test', display_name: 'Caja de prueba', role: 'admin', active: true };
   const code = 'ES-0123-4567-89AB-CDEF-0123';
   let giftOrder, receiptCalls = 0, authorized, sale;
+  const mailRequests = [], sentTo = 'regalo@example.test';
+  let senderConfigured = false;
   const giftId = 'esencia-tarjeta-regalo';
   await page.context().routeWebSocket('**', socket => socket.close());
   await page.route('**/*', async route => {
@@ -11,6 +13,20 @@ async page => {
     if (url.origin === origin) return route.continue();
     let data = [];
     if (url.pathname.endsWith('/staff_profiles')) data = [profile];
+    if (url.pathname.endsWith('/gift-card-email')) {
+      const input = req.postDataJSON();
+      if (input.action === 'configure') {
+        if (input.password !== 'abcdefghijklmnop') throw Error('Configuración de prueba incorrecta');
+        senderConfigured = true;
+        data = { connected:true };
+      } else if (input.action === 'status') data = { connected:senderConfigured };
+      else if (input.action === 'send') {
+        mailRequests.push(input);
+        if (input.to !== sentTo || input.code !== code || input.orderId !== giftOrder.id) throw Error('Tarjeta o destinatario incorrectos');
+        if (mailRequests.length === 1) return route.abort('failed');
+        data = { state:'sent',attemptId:input.requestId };
+      }
+    }
     if (url.pathname.endsWith('/tpv_state')) data = {id:'global',tables:[],direct_sale:{items:[]},updated_at:new Date().toISOString()};
     if (url.pathname.endsWith('/menu_items')) data = [{id:giftId,name:'Tarjeta regalo',price:0,modifiers:[]}];
     if (url.pathname.endsWith('/club-tpv')) {
@@ -50,6 +66,14 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(origin);
   await page.locator('#app-loading-overlay').waitFor({ state: 'detached' });
+  await page.locator('[data-tab="ajustes"]').click();
+  await page.getByRole('button',{name:'Correo de tarjetas regalo'}).click();
+  const setup = page.locator('dialog.gift-sale');
+  await setup.getByText('Pendiente de conectar.').waitFor();
+  await setup.getByLabel('Contraseña de aplicación de Google').fill('abcdefghijklmnop');
+  await setup.getByRole('button',{name:'Conectar Gmail'}).click();
+  await setup.getByText('Cuenta conectada.',{exact:false}).waitFor();
+  await setup.getByRole('button',{name:'Cerrar'}).click();
   await page.locator('[data-tab="mesas"]').click();
   if (await page.getByRole('button',{name:'Vender tarjeta regalo'}).count()) throw Error('Sigue el botón de Mesas');
   await page.locator('[data-tab="inicio"]').click();
@@ -67,10 +91,15 @@ async page => {
   await page.locator('#payment-confirm-btn').click();
   await dialog.getByRole('button',{name:'Volver a consultar'}).click();
   await dialog.locator('code').getByText(code).waitFor();
+  await dialog.getByLabel('Correo del destinatario').fill(sentTo);
+  await dialog.getByRole('button',{name:'Enviar por correo'}).click();
+  await dialog.getByRole('button',{name:'Volver a intentar'}).click();
+  await dialog.getByText('Enviada a '+sentTo+'.').waitFor();
+  if (mailRequests.length !== 2 || mailRequests[0].requestId !== mailRequests[1].requestId) throw Error('Reintento de correo duplicado');
   await page.screenshot({path: 'output/playwright/gift-card-counter-mobile.png'});
   if (await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error('Tarjeta desbordada');
   await page.emulateMedia({media:'print'});
-  if (!(await dialog.locator('code').isVisible()) || await dialog.getByText('Imprimir',{exact:true}).isVisible()) throw Error('Impresión incorrecta');
+  if (!(await dialog.locator('code').isVisible()) || await dialog.getByText('Imprimir',{exact:true}).isVisible() || await dialog.getByLabel('Correo del destinatario').isVisible()) throw Error('Impresión incorrecta');
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'Cerrar'}).click();
   const totals = await page.evaluate(async () => {

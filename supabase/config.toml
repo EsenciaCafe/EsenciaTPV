@@ -10,3 +10,6 @@ verify_jwt = false
 
 [functions.pos-gift-cards]
 verify_jwt = false
+
+[functions.gift-card-email]
+verify_jwt = false

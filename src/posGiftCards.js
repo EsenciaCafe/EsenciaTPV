@@ -8,10 +8,18 @@ export function normalizeGiftCode(raw) {
 }
 
 export async function callPosGiftCard(staffId, input) {
+  return giftRequest('pos-gift-cards', staffId, input, 15000);
+}
+
+export async function callGiftMail(staffId, input) {
+  return giftRequest('gift-card-email', staffId, input, 45000);
+}
+
+async function giftRequest(endpoint, staffId, input, timeout) {
   const current = JSON.parse(localStorage.getItem('esencia-club-pin-session-v1') || sessionStorage.getItem('esencia-club-pin-session-v1') || 'null');
   if (!staffId || current?.staffId !== staffId || !current.token) throw Error('Vuelve a entrar con tu PIN en el TPV.');
-  const response = await fetch(import.meta.env.VITE_SUPABASE_URL + '/functions/v1/pos-gift-cards', {
-    method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(15000),
+  const response = await fetch(import.meta.env.VITE_SUPABASE_URL + '/functions/v1/' + endpoint, {
+    method: 'POST', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(timeout),
     headers: { 'content-type': 'application/json', 'x-tpv-request': '1' },
     body: JSON.stringify({ ...input, staffId, session: current.token, device: localStorage.getItem('esencia-club-terminal-v1') })
   });

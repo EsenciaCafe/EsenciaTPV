@@ -18,7 +18,12 @@
 .gift-paper code { font-size: .95rem; overflow-wrap: anywhere; }
 .gift-paper canvas { width: min(160px, 100%); height: auto; }
 .gift-sale [data-print], .gift-sale [data-retry] { width: 100%; margin-top: 14px; }
+.gift-email-form { margin-top: 12px; }
+.gift-email-form input { width: 100%; box-sizing: border-box; }
+.gift-delivery + .gift-delivery { border-top: 1px solid var(--border-color); padding-top: 16px; }
+.gift-email-form [role=status]:empty { display: none; }
 @media print {
+  .gift-email-form { display: none !important; }
   body:has(.gift-sale[open]) > :not(.gift-sale), .gift-sale header, .gift-sale button, .gift-sale [role=status] { display: none !important; }
   body:has(.gift-sale[open]), .gift-sale[open] { position: static; height: auto; max-height: none; overflow: visible; width: auto; margin: 0; padding: 0; border: 0; background: white; }
   .gift-sale::backdrop { background: transparent; }
