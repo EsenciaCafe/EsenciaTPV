@@ -22,6 +22,7 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     await db.exec(await readFile(new URL('../supabase/migrations/20261226183903_pos_gift_article_checkout.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226211701_pos_gift_card_email.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226220651_gift_card_email_recipient.sql', import.meta.url), 'utf8'));
     const card = await call(issue);
     assert.equal((await call(issue)).code, card.code);
     assert.equal(normalizeGiftCode(card.code.toLowerCase().replaceAll('-', ' ')), card.code);
@@ -191,7 +192,15 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     await assert.rejects(manage({...cancel,last4:cancel.last4==='0000'?'ABCD':'0000'}),/coinciden/);
     await db.query("insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state) values(gen_random_uuid(),$1,'prueba','ana','sending')",[entry.id]);
     await assert.rejects(manage(cancel),/enviando/);
-    await db.exec("update tpv_bridge_private.gift_card_email_attempts set state='sent'");
+    await db.exec("update tpv_bridge_private.gift_card_email_attempts set state='sent', recipient_email='Ana@example.test'");
+    await db.query("insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state,recipient_email) values(gen_random_uuid(),$1,'otro','ana','failed','otra@example.test')",[entry.id]);
+    const addressBook = await list({search:'ana@EXAMPLE'});
+    assert.equal(addressBook.count,1);
+    assert.equal(addressBook.cards[0].id,entry.id);
+    assert.deepEqual(addressBook.cards[0].deliveries.map(d=>[d.state,d.recipient]),[['failed','otra@example.test'],['sent','Ana@example.test']]);
+    assert.ok(!JSON.stringify(addressBook).includes('recipient_key'));
+    assert.ok(!(await call({action:'sale_cards',orderId:invitation.id})).some(c=>c.deliveries));
+    assert.equal((await list({search:freeCards[1].code})).cards[0].deliveries.length,0);
     const debit = async saleId => ({method:'Tarjeta Regalo',provider:'Esencia',amount:3,externalRef:
       (await call({action:'authorize',saleId,code,cents:300})).activityId});
     const paidSale = 'TX-'+crypto.randomUUID(), pendingSale = 'TX-'+crypto.randomUUID();

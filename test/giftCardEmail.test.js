@@ -28,6 +28,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     const migration = new URL('../supabase/migrations/20261226211701_pos_gift_card_email.sql', import.meta.url);
     await db.exec(await readFile(migration, 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261226220651_gift_card_email_recipient.sql', import.meta.url), 'utf8'));
     await db.query("insert into tpv_bridge_private.pos_gift_card_issues values ($1,2500,'TX-test')",[cardId]);
     await db.query("insert into tpv_bridge_private.pos_gift_cards values ($1,$2,'ana',1700)",[cardId,code]);
     await assert.rejects(run(request),/Falta conectar/);
@@ -48,6 +49,9 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.equal(messages[0].to,to);
     assert.equal(GIFT_SENDER,'esenciacafe.galletas@gmail.com');
     assert.ok(msg.text.includes(code) && msg.text.includes('25,00') && msg.html.includes('cid:tarjeta-regalo'));
+    assert.ok(msg.text.includes('17,00') && msg.subject.includes('17,00') && msg.html.includes('17,00'));
+    const stored = await db.query('select recipient_email from tpv_bridge_private.gift_card_email_attempts where id=$1',[sent.attemptId]);
+    assert.equal(stored.rows[0].recipient_email,to);
     await run({...request,requestId:crypto.randomUUID(),repeatOf:sent.attemptId});
     assert.equal(messages.length,2);
     const another = {...request,to:'otra@example.test',requestId:crypto.randomUUID()};
@@ -61,8 +65,30 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.equal((await run(failed)).state,'failed');
     fault = null;
     assert.equal((await run({...failed,requestId:crypto.randomUUID()})).state,'sent');
+    const repeat = {action:'send_from_register',cardId,to,requestId:crypto.randomUUID()};
+    const owner = {employeeId:'otra',role:'admin'};
+    await assert.rejects(run({...repeat,role:'admin'}),/administrador/);
+    await assert.rejects(run(repeat,{...owner,role:'manager'}),/administrador/);
+    await assert.rejects(run({...repeat,cardId:'mal'},owner),/seleccionar/);
+    const before = messages.length;
+    const existing = await run(repeat,owner);
+    assert.equal(existing.alreadySent,true);
+    assert.equal(messages.length,before);
+    const confirmed = {...repeat,repeatOf:existing.attemptId};
+    const resent = await run(confirmed,owner);
+    assert.ok(resent.createdAt);
+    assert.equal(resent.state,'sent');
+    assert.equal((await run(confirmed,owner)).attemptId,resent.attemptId);
+    assert.equal((await run({...confirmed,requestId:crypto.randomUUID()},owner)).alreadySent,true);
+    assert.equal(messages.length,before+1);
+    assert.equal(messages.at(-1).card.code,code);
+    assert.equal(messages.at(-1).to,to);
     assert.equal((await db.query('select balance from tpv_bridge_private.pos_gift_cards')).rows[0].balance,1700);
+    await db.query('update tpv_bridge_private.pos_gift_cards set balance=0');
+    await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/agotada/);
     await db.query("insert into tpv_bridge_private.pos_gift_card_voids(card_id,voided_cents,staff_id,terminal_id,reason) values ($1,1700,'ana','barra','test')",[cardId]);
     await assert.rejects(run({...request,requestId:crypto.randomUUID()},admin),/anulada/);
+    await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/anulada/);
+    assert.equal(messages.length,before+1);
   } finally { await db.close(); }
 });

@@ -7959,7 +7959,7 @@ function setupEventListeners(container) {
     const dialog = showGiftRegister(async input => {
       await clubPinBridge?.ready();
       if (!allowed()) throw Error('Vuelve a entrar con tu PIN de administrador.');
-      return callPosGiftCard(profile.id, input);
+      return input.action === 'send_from_register' ? callGiftMail(profile.id, input) : callPosGiftCard(profile.id, input);
     });
     const unsubscribe = store.subscribe(() => { if (!allowed()) dialog.close(); });
     dialog.addEventListener('close', unsubscribe, {once:true});

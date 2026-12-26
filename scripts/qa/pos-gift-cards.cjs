@@ -15,7 +15,15 @@ async page => {
     {id:'spent',ending:'6BE2-881A',cents:1000,balance:0,discount:0},
     {id:'void',ending:'8EEF-B003',cents:2500,balance:0,discount:100,voidedAt:'2026-12-19T13:02:00Z',voidedCents:2500}
   ].map((card,i)=>({createdAt:'2026-12-'+(22-i)+'T12:15:05Z',voidedCents:0,...card}));
-  let voidCalls = 0, failList = false;
+  const firstDelivery = {recipient:sentTo,state:'sent',createdAt:'2026-12-22T13:00:00Z',attemptId:'previous'};
+  cards[0].deliveries = [firstDelivery];
+  cards[2].deliveries = [
+    {...firstDelivery,recipient:'invitada@example.test',attemptId:'failed',state:'failed'},
+    {...firstDelivery,recipient:'regalos.del.equipo.de.pruebas@example.test'},
+    {...firstDelivery,recipient:'otro@example.test',attemptId:'earlier'}
+  ];
+  cards[3].deliveries = [{...firstDelivery,recipient:'cliente@example.test'}];
+  let voidCalls = 0, failList = false, registerMails = 0;
   await page.context().routeWebSocket('**', socket => socket.close());
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -35,6 +43,11 @@ async page => {
         if (input.to !== sentTo || input.code !== code || input.orderId !== giftOrder.id) throw Error('Tarjeta o destinatario incorrectos');
         if (mailRequests.length === 1) return route.abort('failed');
         data = { state:'sent',attemptId:input.requestId };
+      } else if (input.action === 'send_from_register') {
+        if (input.cardId!=='test' || input.code || input.repeatOf!=='previous' || input.to!==sentTo || !input.requestId) throw Error('Reenvío incorrecto');
+        registerMails++;
+        data = {state:'sent',attemptId:input.requestId,createdAt:'2026-12-26T14:00:00Z'};
+        cards[0].deliveries.unshift({...data,recipient:input.to});
       }
     }
     if (url.pathname.endsWith('/tpv_state')) data = {id:'global',tables:[],direct_sale:{items:[]},updated_at:new Date().toISOString()};
@@ -64,7 +77,7 @@ async page => {
       if (input.action === 'issue') throw Error('Emisión independiente inesperada');
       if (input.action === 'list_cards') {
         if (failList) return route.fulfill({status:400,json:{error:'No se pudo consultar la lista.'}});
-        const found = cards.filter(c=>c.ending.endsWith(input.search.toUpperCase()) &&
+        const found = cards.filter(c=>(c.ending.endsWith(input.search.toUpperCase()) || c.deliveries?.some(d=>d.recipient.includes(input.search))) &&
           (input.filter==='all'||(input.filter==='voided'&&c.voidedAt)||(input.filter==='available'&&c.balance)));
         data = {count:found.length,pageSize:25,outstanding:found.reduce((s,c)=>s+c.balance,0),cards:found};
       }
@@ -209,21 +222,35 @@ async page => {
   await page.screenshot({path:'output/playwright/gift-register-mobile.png',animations:'disabled'});
   if (await register.evaluate(el=>el.scrollWidth>el.clientWidth||el.querySelector('.gr-rows').scrollWidth>el.querySelector('.gr-rows').clientWidth)) throw Error('Listado desbordado');
   await register.getByText(/6BE2-881A/).click();
-  if (await register.locator('[data-start]').isVisible()) throw Error('Anulación de tarjeta agotada');
+  if (await register.locator('[data-start]').isVisible() || await register.locator('.gift-email-form').count()) throw Error('Acción sobre tarjeta agotada');
+  await register.locator('[data-back]').click();
+  await register.getByRole('button',{name:/221B-3232/}).click();
+  await register.getByText('Historial de envíos (3)').click();
+  await register.getByRole('button',{name:'Usar otro@example.test'}).click();
+  if (await register.getByLabel('Correo del destinatario').inputValue()!=='otro@example.test') throw Error('Destinatario histórico incorrecto');
+  await register.getByLabel('Correo del destinatario').fill('prueba2@example.test');
+  await register.getByText(/destinatario anterior/).waitFor();
   await register.locator('[data-back]').click();
   const find = register.getByRole('searchbox');
   await find.fill('ffff');
   await register.getByText(/No hay tarjetas/).waitFor();
-  await find.fill('0f5a');
+  await find.fill('regalo@');
   await register.getByRole('button',{name:/4EDD-0F5A/}).click();
   await register.getByText('7,00 €',{exact:true}).waitFor();
+  if (await register.getByLabel('Correo del destinatario').inputValue()!==sentTo || registerMails) throw Error('Se envió antes de confirmar o sin destinatario');
+  await register.getByText('Historial de envíos (1)').click();
+  await page.screenshot({path:'output/playwright/gift-register-mail.png',animations:'disabled'});
+  await register.getByRole('button',{name:'Reenviar por correo'}).click();
+  await register.getByText('Enviada a '+sentTo+'.',{exact:true}).waitFor();
+  await register.getByText('Historial de envíos (2)').waitFor();
+  if (registerMails!==1 || giftOrders.length!==3) throw Error('Se duplicó el envío o la tarjeta');
   await register.locator('[data-start]').click();
-  await register.locator('form input').fill('0123');
+  await register.locator('.gr-void-form input').fill('0123');
   if (await register.locator('.gr-confirm').isEnabled()) throw Error('Aceptó una confirmación errónea');
   await register.locator('[data-cancel]').click();
   if (voidCalls) throw Error('Se anuló sin confirmación');
   await register.locator('[data-start]').click();
-  await register.locator('form input').fill('0f5a');
+  await register.locator('.gr-void-form input').fill('0f5a');
   await page.screenshot({path:'output/playwright/gift-register-confirm.png',animations:'disabled'});
   await register.locator('.gr-confirm').click();
   await register.getByText(/Saldo retirado/).waitFor();
@@ -232,7 +259,7 @@ async page => {
   await register.getByText('2 tarjetas').waitFor();
   await register.getByRole('button',{name:/4EDD-0F5A/}).click();
   await register.getByText(/Anulada como prueba el/).waitFor();
-  if (await register.locator('[data-start]').isVisible() || voidCalls!==1) throw Error('Anulación duplicada');
+  if (await register.locator('[data-start]').isVisible() || voidCalls!==1 || await register.locator('.gift-email-form').count()) throw Error('Acción sobre tarjeta anulada');
   await register.locator('[data-back]').click();
   failList = true;
   await register.locator('[data-refresh]').click();
@@ -257,5 +284,5 @@ async page => {
   await page.locator('#db-toast').getByText(/Solo un administrador/).waitFor();
   await page.locator('[data-tab="transacciones"]').click();
   if (await page.locator('#gift-register-open').count()) throw Error('Listado visible sin ser administrador');
-  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, redeemedCents: authorized.cents, voidCalls };
+  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, redeemedCents: authorized.cents, voidCalls, registerMails };
 }

@@ -6,8 +6,9 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const pageSize = 25;
 
 async function listCards(db, { filter = 'all', search = '', page = 0 }) {
-  const suffix = String(search).trim().toUpperCase().replace(/[\s-]/g, '').replace(/^ES/, '');
-  if (!/^[0-9A-F]{0,20}$/.test(suffix)) throw Error('Busca por el final del código o por el código completo.');
+  const term = String(search).trim();
+  const suffix = term.toUpperCase().replace(/[\s-]/g, '').replace(/^ES/, '');
+  if (term.length > 254 || (term && !/[a-z0-9]/i.test(term))) throw Error('Busca por el código o por el correo del destinatario.');
   if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(page * pageSize) ||
       !['all','available','spent','voided','invited'].includes(filter)) throw Error('Revisa los filtros.');
   // Never send the bearer code in a directory response, even to administrators.
@@ -20,13 +21,21 @@ async function listCards(db, { filter = 'all', search = '', page = 0 }) {
     join tpv_bridge_private.pos_gift_cards c using (id)
     left join tpv_bridge_private.gift_orders o on o.id=i.order_id
     left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
-    where $1::text='' or replace(c.code,'-','') like '%' || $1
+    where $5::text='' or ($1::text<>'' and right(replace(c.code,'-',''),length($1))=$1)
+      or exists (select 1 from tpv_bridge_private.gift_card_email_attempts a
+        where a.card_id=c.id and strpos(lower(a.recipient_email),lower($5))>0)
   )
-  select *, count(*) over() as matches, sum(balance) over() as outstanding
+  select *, count(*) over() as matches, sum(balance) over() as outstanding,
+    coalesce((select jsonb_agg(jsonb_build_object(
+      'attemptId',a.id, 'recipient',a.recipient_email, 'createdAt',a.created_at,
+      'state',case when a.state='sending' and a.created_at <= now() - interval '2 minutes'
+        then 'unknown' else a.state end
+    ) order by a.created_at desc,a.id desc)
+    from tpv_bridge_private.gift_card_email_attempts a where a.card_id=cards.id),'[]'::jsonb) as deliveries
     from cards where $2='all' or ($2='available' and balance>0)
       or ($2='spent' and balance=0 and "voidedAt" is null)
       or ($2='voided' and "voidedAt" is not null) or ($2='invited' and discount=100)
-    order by "createdAt" desc,id desc limit $3 offset $4`, [suffix,filter,pageSize,page*pageSize]);
+    order by "createdAt" desc,id desc limit $3 offset $4`, [suffix,filter,pageSize,page*pageSize,term]);
   return {
     count: Number(rows[0]?.matches || 0), outstanding: Number(rows[0]?.outstanding || 0), pageSize,
     cards: rows.map(({matches, outstanding, discount, ...card}) => ({...card,discount:Number(discount)}))

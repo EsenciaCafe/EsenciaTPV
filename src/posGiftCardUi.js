@@ -33,7 +33,7 @@ export function selectGiftAmount(onAdd) {
   };
 }
 
-function recipientForm(card, send) {
+export function recipientForm(card, send) {
   const form = document.createElement('form');
   form.className = 'gift-email-form';
   form.autocomplete = 'off';
@@ -41,12 +41,30 @@ function recipientForm(card, send) {
     type="email" placeholder="nombre@ejemplo.com" maxlength="254" inputmode="email" autocapitalize="none" spellcheck="false" required></label>
     <button class="btn btn-primary" type="submit">Enviar por correo</button><p role="status" aria-live="polite"></p>`;
   const recipient = form.elements.recipient, button = form.querySelector('button'), status = form.querySelector('[role=status]');
+  const history = card.deliveries || [];
+  const sent = history.find(entry => entry.state === 'sent' && entry.recipient);
   let requestId, repeatOf;
-  recipient.oninput = () => {
+  const selectRecipient = () => {
     requestId = repeatOf = undefined;
     status.textContent = '';
     button.textContent = 'Enviar por correo';
+    const address = recipient.value.trim().toLowerCase();
+    const previous = history.find(entry => entry.recipient?.toLowerCase() === address);
+    if (previous?.state === 'sending') {
+      requestId = previous.attemptId;
+      button.textContent = 'Consultar envío';
+      status.textContent = 'Envío en curso.';
+    } else if (previous?.state === 'sent' || previous?.state === 'unknown') {
+      repeatOf = previous.attemptId;
+      button.textContent = 'Reenviar por correo';
+      if (previous.state === 'unknown') status.textContent = 'Gmail no confirmó el último envío. Comprueba si llegó antes de reenviar.';
+    } else if (address && sent && !history.some(entry => entry.state === 'sent' && entry.recipient?.toLowerCase() === address)) {
+      status.textContent = 'Enviarás el mismo código a otra dirección. El destinatario anterior podrá seguir usándolo.';
+    }
   };
+  recipient.oninput = selectRecipient;
+  recipient.value = sent?.recipient || history[0]?.recipient || '';
+  selectRecipient();
   form.onsubmit = async event => {
     event.preventDefault();
     if (button.disabled) return;
@@ -57,7 +75,9 @@ function recipientForm(card, send) {
     try {
       const result = await send({ code: card.code, to, requestId, repeatOf });
       if (result.state === 'sent' || result.state === 'unknown') {
-        status.textContent = result.state === 'sent' ? `Enviada a ${to}.` : 'Gmail no confirmó el resultado. Comprueba si el destinatario la ha recibido antes de reenviarla.';
+        status.textContent = result.state === 'sent'
+          ? (result.alreadySent ? `Ya se había enviado a ${to}. No se ha duplicado el envío.` : `Enviada a ${to}.`)
+          : 'Gmail no confirmó el resultado. Comprueba si el destinatario la ha recibido antes de reenviarla.';
         repeatOf = result.attemptId;
         requestId = undefined;
         button.textContent = 'Reenviar por correo';

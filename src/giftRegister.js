@@ -1,4 +1,4 @@
-import { formatGiftMoney as money } from './posGiftCardUi.js';
+import { formatGiftMoney as money, recipientForm } from './posGiftCardUi.js';
 import './giftRegister.css';
 
 const dateTime = new Intl.DateTimeFormat('es-ES', {
@@ -8,6 +8,24 @@ const dateTime = new Intl.DateTimeFormat('es-ES', {
 const date = value => dateTime.format(new Date(value));
 const kind = card => card.discount === 100 ? 'Invitación' : card.discount ? 'Descuento del ' + card.discount + ' %' : 'Venta';
 const status = card => card.voidedAt ? 'Anulada' : card.balance ? 'Activa' : 'Agotada';
+const deliveryLabels = {sent:'Enviada',sending:'En curso',failed:'Envío fallido',unknown:'Sin confirmar'};
+
+function renderMailSummary(row, card) {
+  const history = card.deliveries || [];
+  const sent = history.filter(entry => entry.state === 'sent');
+  const recipient = sent[0]?.recipient;
+  const others = new Set(sent.map(entry => entry.recipient?.toLowerCase()).filter(Boolean)).size - 1;
+  const summary = row.querySelector('.gr-mail');
+  const label = summary.querySelector('span');
+  if (sent.length) {
+    label.textContent = recipient ? 'Enviada a ' + recipient + (others > 0 ? ' y ' + others + ' más' : '') : 'Enviada · Dirección no guardada';
+  } else {
+    label.textContent = history.length ? deliveryLabels[history[0].state] : 'Sin enviar';
+  }
+  const action = summary.querySelector('b');
+  action.textContent = sent.length ? 'Reenviar' : 'Enviar';
+  action.hidden = !card.balance || !!card.voidedAt;
+}
 const message = error => error instanceof TypeError || error.name === 'TimeoutError'
   ? 'Se perdió la conexión. Actualiza la lista para comprobar el saldo.' : error.message;
 
@@ -22,7 +40,7 @@ export function showGiftRegister(call) {
     </header>
     <section data-list>
       <div class="gr-tools">
-        <input type="search" placeholder="Final del código" aria-label="Buscar por código" maxlength="32" autocomplete="off" spellcheck="false">
+        <input type="search" placeholder="Código o correo" aria-label="Buscar por código o correo" maxlength="254" autocomplete="off" spellcheck="false">
         <select aria-label="Filtrar tarjetas">
           <option value="all">Todas</option><option value="available">Con saldo</option>
           <option value="invited">Invitaciones</option><option value="spent">Agotadas</option>
@@ -47,8 +65,12 @@ export function showGiftRegister(call) {
       <button type="button" class="btn btn-secondary" data-back>‹ Volver a la lista</button>
       <h3></h3><p data-info></p><dl></dl>
       <p data-voided></p>
+      <div class="gr-delivery">
+        <div data-send></div>
+        <details><summary></summary><div data-deliveries></div></details>
+      </div>
       <button type="button" class="btn gr-void" data-start>Anular como prueba</button>
-      <form hidden>
+      <form class="gr-void-form" hidden>
         <p data-warning></p>
         <label>Escribe los 4 últimos caracteres del código
           <input required maxlength="4" pattern="[0-9A-Fa-f]{4}" autocomplete="off" autocapitalize="characters" spellcheck="false">
@@ -61,13 +83,72 @@ export function showGiftRegister(call) {
   const get = selector => dialog.querySelector(selector);
   const list = get('[data-list]'), detail = get('[data-detail]'), rows = get('.gr-rows');
   const search = get('[type=search]'), filter = get('select'), notice = get('[role=status]');
-  const form = get('form'), confirm = get('.gr-confirm'), last4 = get('form input'), back = get('[data-back]');
+  const form = get('.gr-void-form'), confirm = get('.gr-confirm'), last4 = form.querySelector('input'), back = get('[data-back]');
   let page = 0, request = 0, timer, busy = false, selected, previousRow;
 
   function showList() {
     detail.hidden = true;
     list.hidden = false;
     previousRow?.focus({preventScroll:true});
+  }
+
+  function showDeliveryHistory(card) {
+    const history = card.deliveries;
+    get('details').hidden = !history.length;
+    get('summary').textContent = 'Historial de envíos (' + history.length + ')';
+    const entries = get('[data-deliveries]');
+    entries.replaceChildren();
+    for (const entry of history) {
+      const line = document.createElement('div');
+      const text = document.createElement('span');
+      text.textContent = entry.recipient || 'Dirección no guardada';
+      const when = document.createElement('small');
+      when.textContent = deliveryLabels[entry.state] + ' · ' + date(entry.createdAt);
+      text.append(when);
+      line.append(text);
+      if (card.balance && !card.voidedAt && entry.recipient) {
+        const choose = document.createElement('button');
+        choose.className = 'btn btn-secondary';
+        choose.textContent = 'Usar';
+        choose.setAttribute('aria-label','Usar ' + entry.recipient);
+        choose.onclick = () => {
+          if (busy) return;
+          const input = get('[data-send] input');
+          input.value = entry.recipient;
+          input.dispatchEvent(new Event('input'));
+          input.focus();
+        };
+        line.append(choose);
+      }
+      entries.append(line);
+    }
+  }
+
+  function showMail(card, row) {
+    const pane = get('.gr-delivery'), send = get('[data-send]');
+    card.deliveries ||= [];
+    pane.hidden = false;
+    send.replaceChildren();
+    get('details').open = !card.balance || !!card.voidedAt;
+    showDeliveryHistory(card);
+    if (!card.balance || card.voidedAt) return;
+    send.append(recipientForm(card, async ({to,requestId,repeatOf}) => {
+      busy = back.disabled = get('[data-start]').disabled = true;
+      try {
+        const result = await call({action:'send_from_register',cardId:card.id,to,requestId,repeatOf});
+        if (dialog.open && result.createdAt) {
+          const entry = {recipient:to,attemptId:result.attemptId,createdAt:result.createdAt,state:result.state};
+          const index = card.deliveries.findIndex(item => item.attemptId === result.attemptId);
+          if (index >= 0) card.deliveries[index] = entry;
+          else card.deliveries.unshift(entry);
+          showDeliveryHistory(card);
+          renderMailSummary(row,card);
+        }
+        return result;
+      } finally {
+        busy = back.disabled = get('[data-start]').disabled = false;
+      }
+    }));
   }
 
   function showDetail(card, button) {
@@ -92,6 +173,8 @@ export function showGiftRegister(call) {
     }
     get('[data-voided]').textContent = card.voidedAt ? 'Anulada como prueba el ' + date(card.voidedAt) + '.' : '';
     get('[data-start]').hidden = !card.balance || !!card.voidedAt;
+    showMail(card,button);
+    detail.scrollTop = 0;
     back.focus();
   }
 
@@ -99,7 +182,8 @@ export function showGiftRegister(call) {
     const row = document.createElement('button');
     row.className = 'gr-row';
     row.innerHTML = `<span><b></b><small></small></span><span class="gr-state"></span>
-      <span class="gr-initial"></span><strong></strong><span aria-hidden="true">›</span>`;
+      <span class="gr-initial"></span><strong></strong>
+      <span class="gr-mail"><span></span><b></b></span><span aria-hidden="true">›</span>`;
     row.querySelector('b').textContent = '•••• ' + card.ending;
     row.querySelector('small').textContent = date(card.createdAt) + ' · ' + kind(card);
     row.querySelector('.gr-state').textContent = status(card);
@@ -107,6 +191,7 @@ export function showGiftRegister(call) {
     row.querySelector('.gr-initial').textContent = 'Inicial ' + money(card.cents);
     row.querySelector('strong').textContent = money(card.balance);
     row.querySelector('strong').setAttribute('aria-label','Saldo ' + money(card.balance));
+    renderMailSummary(row,card);
     row.onclick = () => showDetail(card,row);
     rows.append(row);
   }
@@ -154,6 +239,7 @@ export function showGiftRegister(call) {
   get('[data-close]').onclick = () => dialog.close();
   back.onclick = showList;
   get('[data-start]').onclick = () => {
+    get('.gr-delivery').hidden = true;
     get('[data-start]').hidden = true;
     form.hidden = false;
     get('[data-warning]').textContent = 'Se anularán ' + money(selected.balance) +
@@ -164,6 +250,7 @@ export function showGiftRegister(call) {
     last4.focus();
   };
   get('[data-cancel]').onclick = () => {
+    get('.gr-delivery').hidden = false;
     form.hidden = true;
     get('[data-start]').hidden = false;
     get('[data-start]').focus();
