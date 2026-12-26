@@ -50,6 +50,12 @@ Deno.serve(async req => {
     if (staff.employeeId !== staffId) return reply({ error: 'Ha cambiado el empleado.' }, 403);
     return reply(await giftMailOperation(db, staff, input, mailer));
   } catch (error) {
+    if (error.message === 'Introduce tu PIN para acceder a Fidelidad.') {
+      return reply({ error: 'La sesión de caja no está activa. Vuelve a entrar en el TPV con tu PIN.' }, 401);
+    }
+    if (error.message === 'No tienes permiso para esta operación.') {
+      return reply({ error: 'Tu perfil no tiene permiso para esta operación.' }, 403);
+    }
     return reply({ error: error instanceof MailNotice ? error.message : 'No se pudo confirmar la operación. Revisa la sesión y vuelve a consultar.' }, 400);
   }
 });
