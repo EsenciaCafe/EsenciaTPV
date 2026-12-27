@@ -7,6 +7,11 @@
 body[data-theme="fiesta"]{--ink:#5f152d;--brand:#b11237;--spot:#ff724d;--paper:#fff4ed;--cheque:#ffbccb;--soft:#f4cdc4}
 body[data-theme="jardin"]{--ink:#153d2d;--brand:#06553f;--spot:#fd6b17;--paper:#fffbed;--cheque:#ffedab;--soft:#f4e3b2}
 body[data-theme="cafe"]{--ink:#351b14;--brand:#74311c;--spot:#ee4a20;--paper:#fff5e3;--cheque:#ffbd70;--soft:#f5cd9d}
+body[data-theme=pancakes]{--ink:#3b2027;--brand:#73233d;--spot:#bb5d57;--paper:#fcf6ef;--cheque:#f5dedb;--soft:#dec7c2}
+body[data-theme=cafes]{--ink:#302019;--brand:#613a29;--spot:#ba6d39;--paper:#fbf6ee;--cheque:#eedeca;--soft:#e0caba}
+body[data-theme=matcha]{--ink:#23341f;--brand:#3f542e;--spot:#a67328;--paper:#faf8f1;--cheque:#e7ebd2;--soft:#c7cfb6}
+body[data-theme=negra]{--ink:#181717;--brand:#1c1c1d;--spot:#977349;--paper:#f7f6f3;--cheque:#ebe6de;--soft:#d9d4ce}
+body[data-theme=cumple]{--ink:#40182a;--brand:#70243f;--spot:#ac6739;--paper:#fcf6f1;--cheque:#f5dee3;--soft:#dfc4cc}
 body{display:flex;flex-direction:column;min-height:100vh;min-height:100svh;margin:0;color:var(--ink);background:var(--paper);font:16px/1.5 Jakarta,system-ui,sans-serif;transition:background .38s,color .38s}
 button,a{color:inherit;font:inherit;cursor:pointer;text-decoration:none}
 button{border:0;background:transparent;padding:0}
@@ -68,6 +73,13 @@ footer a:last-child svg{transform:rotate(-45deg)}
 .print{display:grid;width:100%;height:100%;grid-template-columns:minmax(0,1fr);grid-template-rows:24% 60% 16%;place-items:center;overflow:hidden}
 .signature{width:85%;height:100%;background:currentColor;mask:url('../public/brand/esencia-logo-transparent.png') center 40% / 100% auto no-repeat;-webkit-mask:url('../public/brand/esencia-logo-transparent.png') center 40% / 100% auto no-repeat}
 .seal{display:block;width:68%;aspect-ratio:1;border-radius:100%;outline:1.5px dashed currentColor;outline-offset:5px;background-position:97% 47%;background-size:168% auto;transform:rotate(8deg)}
+.menu-card #card,.menu-card .front{aspect-ratio:1024/646}
+.menu-card #card,.menu-card .face{border-radius:3.85% / 6.1%}
+.menu-card .seal{background-position:88% 55%;background-size:222% auto;outline-style:solid}
+body[data-theme=negra] .back{background:linear-gradient(125deg,#0a0a0a,#19191a 25%,#101011 56%,#080809)}
+body[data-theme=cumple] .back{background:linear-gradient(123deg,#491326,#762741 54%,#5f1730 90%)}
+body:is([data-theme=negra],[data-theme=cumple]) .print{color:#f3d9a8}
+body:is([data-theme=negra],[data-theme=cumple]) .seal{background-position:1.4% 48%;background-size:400% auto;transform:none;outline-color:#e4be846b}
 .edition{font-size:clamp(.53rem,2cqw,1rem);font-weight:700;letter-spacing:.13em;text-transform:uppercase;white-space:nowrap;align-self:center}
 #qr,#receipt{width:56.5cqw;min-width:200px;aspect-ratio:1;display:grid;place-items:center;background:#fff;border-radius:7%;overflow:hidden}
 #qr canvas{display:block;max-width:100%;width:100%;height:auto}

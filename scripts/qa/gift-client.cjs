@@ -4,11 +4,13 @@ async page => {
   const card={state:'active',design:'isla',code:'ES-7A6F-BB45-89AB-CDEF-A7A3',cents:2500,balance:1800,dedication:'Para todos los desayunos que nos quedan juntos. ¡Feliz día, Marta!'};
   let offline=false, views=0;
   const errors=[];
+  const downloads=[];
   page.on('pageerror',err=>errors.push(err.message));
   await page.route('**/*',async route=>{
     const request=route.request(), url = request.url();
     if(url.startsWith(origin)){
       const local=url.slice(origin.length).split('#')[0]||'index.html';
+      if(local.endsWith('.jpg')) downloads.push(local);
       if(!/^(index\.html|assets\/[\w.-]+)$/.test(local)) throw Error('Recurso inesperado');
       return route.fulfill({path:'output/gift-web/'+local});
     }
@@ -37,7 +39,8 @@ async page => {
   };
   await page.setViewportSize({width:390,height:844});
   await page.goto(origin);
-  await assertSingleCard('isla');
+  await assertSingleCard('matcha');
+  if(downloads.length!==1 || !downloads[0].includes('gift-matcha-')) throw Error('Se descargaron otros diseños');
   await shot('muestra');
   await page.locator('#help').click();
   await page.getByRole('heading',{name:'Cómo funciona'}).waitFor();
@@ -91,11 +94,13 @@ async page => {
   if(await page.locator('#qr canvas').count()) throw Error('QR tras un canje');
   await shot('canje');
   await page.keyboard.press('Escape');
-  for(const style of ['cafe','fiesta','jardin']){
+  for(const style of ['cafe','fiesta','jardin','matcha','cafes','pancakes','negra','cumple']){
     card.design=style;
     await page.reload();
     await assertSingleCard(style);
+    await shot('frente-'+style);
     await deck.click();
+    await page.locator('#qr canvas').waitFor();
     if(await page.locator('.turn').evaluate(el=>getComputedStyle(el).transitionDuration!=='0s')) throw Error('Movimiento no reducido');
     await shot(style);
     await deck.click();

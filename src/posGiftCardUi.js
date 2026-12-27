@@ -51,11 +51,11 @@ export function recipientForm(card, send, paper = null) {
   let requestId, repeatOf, design;
   const previousStyle = sent?.design || history[0]?.design || card.design;
   const preview = mountDesigns(options, {
-    style:validGiftStyle(previousStyle) ? previousStyle : 'isla',
+    style:validGiftStyle(previousStyle) ? previousStyle : 'matcha',
     cents:card.cents, code:card.code,
     onChange:key=>{design=key;}
   });
-  if (paper) paper.prepend(preview.picture);
+  if (paper) paper.prepend(preview.picture,preview.printQR);
   note.value=sent?.dedication || '';
   const selectRecipient = () => {
     requestId = repeatOf = undefined;

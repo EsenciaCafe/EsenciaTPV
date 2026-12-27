@@ -141,5 +141,5 @@ document.addEventListener('keydown',event=>{
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden && active) void refresh();});
 window.addEventListener('hashchange',()=>location.reload());
-if(example) render({cents:2500,balance:2500,design:'isla'});
+if(example) render({cents:2500,balance:2500,design:'matcha'});
 else void refresh();

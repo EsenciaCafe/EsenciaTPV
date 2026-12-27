@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { giftImages } from './scripts/gift-images.js';
 import { resolve } from 'path';
 import { readdir, readFile, stat, writeFile } from 'fs/promises';
 
@@ -40,7 +41,7 @@ function offlinePrecachePlugin() {
 
 const normalConfig = {
   base: './',
-  plugins: [offlinePrecachePlugin()],
+  plugins: [giftImages(), offlinePrecachePlugin()],
   server: {
     port: 3000,
     open: false,

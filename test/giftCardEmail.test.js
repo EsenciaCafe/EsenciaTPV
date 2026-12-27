@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { giftMailOperation,openGift } from '../supabase/functions/gift-card-email/delivery.mjs';
 import { GIFT_SENDER, giftCardMessage } from '../src/giftCardEmail.js';
+import { menuStyles } from '../src/giftDesign.js';
 
 test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío explícito', async () => {
   const db = await PGlite.create();
@@ -102,6 +103,21 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     assert.equal(messages.at(-1).card.design,'jardin');
     assert.notEqual(messages.at(-1).card.viewToken,token);
     assert.equal(messages.at(-1).to,to);
+    await db.exec(await readFile(new URL('../supabase/migrations/20261227002109_gift_card_menu_collection.sql', import.meta.url), 'utf8'));
+    const styles=['matcha','cafes','pancakes','negra','cumple'];
+    assert.deepEqual(Object.keys(menuStyles),styles);
+    for (const design of styles) {
+      const delivery=await run({...repeat,design,to:design+'@example.test',requestId:crypto.randomUUID()},owner);
+      assert.equal(delivery.state,'sent');
+      const card=messages.at(-1).card;
+      assert.equal(card.design,design);
+      assert.ok(giftCardMessage(card).html.includes(menuStyles[design].name));
+      const opened=await openGift(db,card.viewToken);
+      assert.equal(opened.design,design);
+      assert.equal(opened.balance,1700);
+      assert.equal(opened.code,code);
+    }
+    assert.equal((await openGift(db,token)).design,'fiesta');
     assert.equal((await db.query('select balance from tpv_bridge_private.pos_gift_cards')).rows[0].balance,1700);
     await db.query('update tpv_bridge_private.pos_gift_cards set balance=0');
     assert.deepEqual(await openGift(db,token),{state:'spent'});
@@ -110,6 +126,6 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     await assert.rejects(run({...request,requestId:crypto.randomUUID()},admin),/anulada/);
     await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/anulada/);
     assert.deepEqual(await openGift(db,token),{state:'voided'});
-    assert.equal(messages.length,before+1);
+    assert.equal(messages.length,before+1+styles.length);
   } finally { await db.close(); }
 });

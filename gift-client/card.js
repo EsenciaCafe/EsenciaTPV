@@ -1,6 +1,6 @@
 import QRCode from 'qrcode';
 import {giftImage} from '../src/giftPreview.js';
-import {giftStyles,validGiftStyle} from '../src/giftDesign.js';
+import {giftStyles,menuStyles,validGiftStyle} from '../src/giftDesign.js';
 
 const card=document.querySelector('#card');
 const cover=document.querySelector('#cover');
@@ -18,6 +18,7 @@ export async function showCover({design,cents}){
   const version=++artworkVersion;
   const key=validGiftStyle(design)?design:'isla';
   document.body.dataset.theme=key;
+  document.body.classList.toggle('menu-card',Object.hasOwn(menuStyles,key));
   document.querySelector('.postcard').setAttribute('aria-label','Tarjeta regalo · '+giftStyles[key].name);
   try{
     // One fixed front, even on a previously issued link. Only the reverse

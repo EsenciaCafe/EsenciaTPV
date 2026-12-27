@@ -43,7 +43,7 @@ export function giftCardMessage(card) {
       <p style="font:16px/1.5 Arial,sans-serif;color:#654e41;max-width:370px;margin:15px auto 0">${intro}</p>
     </td></tr>
     <tr><td class="gift" align="center" style="padding:0 5%">
-      <a href="${link}" style="display:block"><img src="cid:tarjeta-regalo" width="504" alt="Abrir tarjeta regalo de Esencia Café de ${amount}" style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:18px"></a>
+      <a href="${link}" style="display:block"><img src="cid:tarjeta-regalo" width="504" alt="Abrir tarjeta regalo de Esencia Café de ${amount} · ${design.name}" style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:18px"></a>
     </td></tr>
     ${note ? `<tr><td align="center" style="padding:22px 9% 0;font:italic 21px/1.4 Georgia,serif;color:${design.ink};overflow-wrap:anywhere">«${escapeText(note).replaceAll('\n','<br>')}»</td></tr>` : ''}
     <tr><td align="center" style="padding:24px 12px 0">

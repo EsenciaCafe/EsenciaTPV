@@ -40,11 +40,11 @@ async page => {
       } else if (input.action === 'status') data = { connected:senderConfigured };
       else if (input.action === 'send') {
         mailRequests.push(input);
-        if (input.to !== sentTo || input.code !== code || input.orderId !== giftOrder.id || input.design!=='fiesta' || input.dedication!=='Feliz día') throw Error('Tarjeta o destinatario incorrectos');
+        if (input.to !== sentTo || input.code !== code || input.orderId !== giftOrder.id || input.design!=='cumple' || input.dedication!=='Feliz día') throw Error('Tarjeta o destinatario incorrectos');
         if (mailRequests.length === 1) return route.abort('failed');
         data = { state:'sent',attemptId:input.requestId };
       } else if (input.action === 'send_from_register') {
-        if (input.cardId!=='test' || input.code || input.repeatOf!=='previous' || input.to!==sentTo || !input.requestId || input.design!=='jardin' || input.dedication!=='Un café para dos') throw Error('Reenvío incorrecto');
+        if (input.cardId!=='test' || input.code || input.repeatOf!=='previous' || input.to!==sentTo || !input.requestId || input.design!=='negra' || input.dedication!=='Un café para dos') throw Error('Reenvío incorrecto');
         registerMails++;
         data = {state:'sent',attemptId:input.requestId,createdAt:'2026-12-26T14:00:00Z'};
         cards[0].deliveries.unshift({...data,recipient:input.to});
@@ -137,7 +137,13 @@ async page => {
   await dialog.getByRole('button',{name:'Volver a consultar'}).click();
   await dialog.locator('code').getByText(code).waitFor();
   await dialog.getByLabel('Correo del destinatario').fill(sentTo);
-  await dialog.getByRole('button',{name:'Cumpleaños'}).click();
+  const names=await dialog.locator('.gift-choices button').allTextContents();
+  if(names.join('|')!=='Matcha|Cafés|Pancakes|Negra|Cumpleaños') throw Error('Colección de tarjetas incorrecta');
+  for (const name of names) {
+    await dialog.getByRole('button',{name,exact:true}).click();
+    await dialog.locator('.gift-front[src]').evaluate(img=>img.decode());
+    if (!await dialog.locator('.gift-front').evaluate((img,key)=>img.alt.endsWith(key)&&img.naturalHeight===646,name)) throw Error('Vista previa incorrecta');
+  }
   await dialog.getByLabel('Dedicatoria (opcional)').fill('Feliz día');
   await dialog.locator('.gift-front[alt*="Cumpleaños"][src]').waitFor();
   await page.screenshot({path:'output/playwright/gift-composer.png',animations:'disabled'});
@@ -148,6 +154,7 @@ async page => {
   await page.screenshot({path: 'output/playwright/gift-card-counter-mobile.png'});
   if (await dialog.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error('Tarjeta desbordada');
   await page.emulateMedia({media:'print'});
+  if (!await dialog.locator('.gift-print-qr').isVisible()) throw Error('QR ausente en la impresión');
   if (!(await dialog.locator('code').isVisible()) || await dialog.getByText('Imprimir',{exact:true}).isVisible() || await dialog.getByLabel('Correo del destinatario').isVisible()) throw Error('Impresión incorrecta');
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'Cerrar'}).click();
@@ -243,8 +250,9 @@ async page => {
   await register.getByText('7,00 €',{exact:true}).waitFor();
   if (await register.getByLabel('Correo del destinatario').inputValue()!==sentTo || registerMails) throw Error('Se envió antes de confirmar o sin destinatario');
   await register.getByText('Historial de envíos (1)').click();
-  if (await register.locator('.gift-choices [aria-pressed=true]').textContent()!=='Café') throw Error('No se conservó el diseño anterior');
-  await register.getByRole('button',{name:'Azahar'}).click();
+  if (await register.locator('.gift-choices [aria-pressed=true]').textContent()!=='Original · Café') throw Error('No se conservó el diseño anterior');
+  await register.getByRole('button',{name:'Negra'}).click();
+  await register.locator('.gift-front[alt*="Negra"][src]').evaluate(img=>img.decode());
   await page.screenshot({path:'output/playwright/gift-register-mail.png',animations:'disabled'});
   await register.getByRole('button',{name:'Reenviar por correo'}).click();
   await register.getByText('Enviada a '+sentTo+'.',{exact:true}).waitFor();
