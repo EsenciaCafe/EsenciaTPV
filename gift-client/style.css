@@ -32,8 +32,7 @@ main{margin-block:auto}
 article{display:grid;grid-template-columns:42% 55%;column-gap:3%;grid-template-areas:'intro deck' 'actions deck';align-items:center;padding:clamp(30px,5vh,80px) 0}
 .intro{grid-area:intro;align-self:end}
 .actions{grid-area:actions;align-self:start;max-width:392px}
-.label{font-size:.77rem;line-height:1;font-weight:700;letter-spacing:.18em;text-transform:uppercase;gap:12px;margin:0 0 25px}
-.label svg{color:var(--spot);stroke-width:6;stroke-linecap:butt;width:31px;height:31px;transform:rotate(12deg)}
+.label{font-size:.77rem;line-height:1.3;font-weight:700;letter-spacing:.18em;text-transform:uppercase;margin:0 0 20px}
 h1{font:400 clamp(4.2rem,7.65vw,7.16rem)/1.01 Esencia,Georgia,serif;letter-spacing:-.06em;margin:0 0 28px}
 h1 em{display:block;font:italic 1.08em/.96 Georgia,'Times New Roman',serif;color:var(--brand);letter-spacing:-.065em;white-space:nowrap;margin-left:-.03em}
 #example p{max-width:360px;font-size:clamp(1rem,1.3vw,1.16rem);line-height:1.62;margin:0 0 28px;text-wrap:pretty}
@@ -117,8 +116,7 @@ dialog::backdrop{background:rgb(24 20 21 / 64%);backdrop-filter:blur(8px)}
   .place{display:none}
   article{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:16px 0 20px;text-align:center}
   .intro,.actions{align-self:center}
-  .label{font-size:.67rem;justify-content:center;gap:9px;margin-bottom:12px}
-  .label svg{width:22px;height:22px}
+  .label{font-size:.67rem;justify-content:center;margin-bottom:12px}
   h1{font-size:clamp(2rem,9vw,3.45rem);margin-bottom:5px}
   h1 em{display:inline}
   .postcard{width:min(92vw,480px);margin:14px 0 20px}

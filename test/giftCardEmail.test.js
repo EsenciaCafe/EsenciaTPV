@@ -31,6 +31,7 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226220651_gift_card_email_recipient.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226223009_gift_card_designs.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261229102506_pos_gift_card_topups.sql', import.meta.url), 'utf8'));
     await db.query("insert into tpv_bridge_private.pos_gift_card_issues values ($1,2500,'TX-test')",[cardId]);
     await db.query("insert into tpv_bridge_private.pos_gift_cards values ($1,$2,'ana',1700)",[cardId,code]);
     await assert.rejects(run(request),/Falta conectar/);
@@ -119,6 +120,15 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     }
     assert.equal((await openGift(db,token)).design,'fiesta');
     assert.equal((await db.query('select balance from tpv_bridge_private.pos_gift_cards')).rows[0].balance,1700);
+    await db.query(`insert into tpv_bridge_private.pos_gift_card_topups
+      (request_id,card_id,cents,tender,balance_before,prior_movements,staff_id,terminal_id)
+      values(gen_random_uuid(),$1,1500,'Efectivo',1700,2,'ana','barra')`,[cardId]);
+    await db.query('update tpv_bridge_private.pos_gift_cards set balance=3200');
+    await run({...repeat,to:'recarga@example.test',requestId:crypto.randomUUID()},owner);
+    const updated=giftCardMessage(messages.at(-1).card);
+    assert.match(updated.html,/32,00/);
+    assert.doesNotMatch(updated.html+updated.text,/iniciales|25,00/);
+    assert.equal((await openGift(db,token)).balance,3200);
     await db.query('update tpv_bridge_private.pos_gift_cards set balance=0');
     assert.deepEqual(await openGift(db,token),{state:'spent'});
     await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/agotada/);
@@ -126,6 +136,6 @@ test('correo de una tarjeta cobrada: permisos, envío, consulta y reenvío expl�
     await assert.rejects(run({...request,requestId:crypto.randomUUID()},admin),/anulada/);
     await assert.rejects(run({...repeat,requestId:crypto.randomUUID()},owner),/anulada/);
     assert.deepEqual(await openGift(db,token),{state:'voided'});
-    assert.equal(messages.length,before+1+styles.length);
+    assert.equal(messages.length,before+2+styles.length);
   } finally { await db.close(); }
 });

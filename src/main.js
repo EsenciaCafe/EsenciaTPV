@@ -1084,13 +1084,22 @@ function renderTransaccionesView(state) {
   const selectedDate = state.selectedTransactionDate || todayKey;
   const issued = new Map();
   for (const movement of state.posGiftIssues || []) {
-    if (!movement.order_id || store.toLocalDateKey(new Date(movement.created_at)) !== selectedDate) continue;
+    if ((!movement.order_id && !movement.is_topup) || store.toLocalDateKey(new Date(movement.created_at)) !== selectedDate) continue;
     if (activeFilter !== 'all' && (!movement.tender || activeFilter !== (movement.tender === 'Efectivo' ? 'cash' : 'card'))) continue;
+    if (movement.is_topup) {
+      issued.set(movement.id, { cents:movement.cents, date:movement.created_at, topUpTender:movement.tender });
+      continue;
+    }
     const order = issued.get(movement.order_id) || { cents: 0, date: movement.created_at, value: Number(movement.value_cents) };
     order.cents += movement.cents;
     issued.set(movement.order_id, order);
   }
   const giftRows = [...issued].sort((a,b) => Date.parse(b[1].date) - Date.parse(a[1].date)).map(([id, entry]) => {
+    if (entry.topUpTender) {
+      return `<div class="tx-card gr-tx"><span class="tx-meta"><strong>Recarga de tarjeta regalo</strong>
+        <span class="tx-date-method">${new Date(entry.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})} · ${escapeHtml(entry.topUpTender)}</span>
+        </span><strong>${formatGiftMoney(entry.cents)}</strong></div>`;
+    }
     const discounted = activeFilter === 'all' && entry.value > entry.cents;
     return `<button class="tx-card" data-gift-order="${escapeHtml(id)}"><span class="tx-meta"><strong>Tarjeta regalo${entry.cents === 0 ? ' · Invitación' : ''}</strong>
       ${discounted ? `<span class="tx-date-method">Saldo emitido ${formatGiftMoney(entry.value)}</span>` : ''}
@@ -7959,7 +7968,10 @@ function setupEventListeners(container) {
     const dialog = showGiftRegister(async input => {
       await clubPinBridge?.ready();
       if (!allowed()) throw Error('Vuelve a entrar con tu PIN de administrador.');
-      return input.action === 'send_from_register' ? callGiftMail(profile.id, input) : callPosGiftCard(profile.id, input);
+      if (input.action === 'send_from_register') return callGiftMail(profile.id, input);
+      const result = await callPosGiftCard(profile.id, input);
+      if (input.action === 'top_up') store.recordGiftCardIssue(result.payment);
+      return result;
     });
     const unsubscribe = store.subscribe(() => { if (!allowed()) dialog.close(); });
     dialog.addEventListener('close', unsubscribe, {once:true});

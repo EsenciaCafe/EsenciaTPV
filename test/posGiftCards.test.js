@@ -15,7 +15,10 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
   try {
     await db.exec(`create role anon; create role authenticated; create schema tpv_bridge_private;
       create table sales(id text primary key, type text, parent_sale_id text, staff_id text, total_amount numeric, payload jsonb);
-      create table fiscal_documents(sale_id text unique references sales(id));
+      create table fiscal_documents(sale_id text unique references sales(id), fiscal_number text default 'F-123',
+        created_at timestamptz not null default clock_timestamp());
+      create table staff_profiles(id text primary key,display_name text);
+      insert into staff_profiles values ('ana','Ana'),('responsable','Joel');
       create table menu_items(id text primary key,name text,price numeric);`);
     await db.exec(await readFile(new URL('../supabase/migrations/20261226180758_pos_gift_cards.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226181133_private_gift_issue_reports.sql', import.meta.url), 'utf8'));
@@ -24,6 +27,7 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     await db.exec(await readFile(new URL('../supabase/migrations/20261226215728_pos_gift_card_voids.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226220651_gift_card_email_recipient.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261226223009_gift_card_designs.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261229102506_pos_gift_card_topups.sql', import.meta.url), 'utf8'));
     const card = await call(issue);
     assert.equal((await call(issue)).code, card.code);
     assert.equal(normalizeGiftCode(card.code.toLowerCase().replaceAll('-', ' ')), card.code);
@@ -224,6 +228,15 @@ test('emisión única y canje atómico con el documento fiscal, también con dos
     assert.equal(voided[0].voidedCents,700);
     assert.equal(voided[0].balance,0);
     assert.equal((await list()).outstanding,page.outstanding-1000);
+    const voidHistory = await manage({action:'card_details',cardId:entry.id});
+    assert.deepEqual(voidHistory.movements.map(m=>[m.kind,m.cents,m.balanceAfter]),[
+      ['void',-700,0],['redemption',-300,700],['issue',1000,1000]
+    ]);
+    assert.equal(voidHistory.discount,100);
+    assert.equal(voidHistory.movements[1].ticket,'F-123');
+    assert.equal(voidHistory.movements[1].staff,'Ana');
+    assert.ok(!JSON.stringify(voidHistory).includes(code));
+    assert.ok(!JSON.stringify(voidHistory).includes(pending.externalRef));
     assert.deepEqual(await call({action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)}),sumBefore);
     const other = (await list({search:freeCards[1].code})).cards[0];
     await manage({...cancel,cardId:other.id,last4:other.ending.slice(-4),expectedBalance:1000});

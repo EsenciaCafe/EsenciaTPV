@@ -1,4 +1,5 @@
 import { formatGiftMoney as money, recipientForm } from './posGiftCardUi.js';
+import { showTopUp } from './giftTopUp.js';
 import './giftRegister.css';
 
 const dateTime = new Intl.DateTimeFormat('es-ES', {
@@ -9,6 +10,28 @@ const date = value => dateTime.format(new Date(value));
 const kind = card => card.discount === 100 ? 'Invitación' : card.discount ? 'Descuento del ' + card.discount + ' %' : 'Venta';
 const status = card => card.voidedAt ? 'Anulada' : card.balance ? 'Activa' : 'Agotada';
 const deliveryLabels = {sent:'Enviada',sending:'En curso',failed:'Envío fallido',unknown:'Sin confirmar'};
+
+function renderHistory(list, card) {
+  const labels = {issue:'Emisión', redemption:'Canje', top_up:'Recarga', void:'Anulación de prueba'};
+  list.replaceChildren();
+  for (const movement of card.movements) {
+    const item = document.createElement('li');
+    item.dataset.kind = movement.kind;
+    item.innerHTML = `<div><b></b><small></small><time></time></div><div><strong></strong><small></small></div>`;
+    item.querySelector('b').textContent = labels[movement.kind];
+    const discount = movement.kind === 'issue' && card.discount ? kind(card) : '';
+    const tender = movement.kind === 'issue' && card.discount === 100 ? '' : movement.tender;
+    const ticket = movement.ticket && 'Ticket ' + movement.ticket;
+    item.querySelector('small').textContent = [ticket,discount,tender,movement.staff].filter(Boolean).join(' · ');
+    const when = item.querySelector('time');
+    when.dateTime = movement.createdAt;
+    when.textContent = date(movement.createdAt);
+    item.querySelector('strong').textContent = (movement.cents > 0 ? '+' : '−') + money(Math.abs(movement.cents));
+    item.querySelector('div:last-child small').textContent = 'Saldo ' + money(movement.balanceAfter);
+    list.append(item);
+  }
+  list.scrollTop = 0;
+}
 
 function renderMailSummary(row, card) {
   const history = card.deliveries || [];
@@ -62,34 +85,62 @@ export function showGiftRegister(call) {
       </footer>
     </section>
     <section data-detail hidden>
-      <button type="button" class="btn btn-secondary" data-back>‹ Volver a la lista</button>
-      <h3></h3><p data-info></p><dl></dl>
-      <p data-voided></p>
-      <div class="gr-delivery">
-        <div data-send></div>
-        <details><summary></summary><div data-deliveries></div></details>
+      <div class="gr-nav">
+        <button type="button" class="btn btn-secondary" data-back>‹ Volver a la lista</button>
+        <button type="button" class="btn btn-secondary" data-update>Actualizar</button>
       </div>
-      <button type="button" class="btn gr-void" data-start>Anular como prueba</button>
-      <form class="gr-void-form" hidden>
-        <p data-warning></p>
-        <label>Escribe los 4 últimos caracteres del código
-          <input required maxlength="4" pattern="[0-9A-Fa-f]{4}" autocomplete="off" autocapitalize="characters" spellcheck="false">
-        </label>
-        <p role="alert"></p>
-        <div><button type="button" class="btn btn-secondary" data-cancel>Cancelar</button>
-        <button type="submit" class="btn gr-confirm" disabled>Confirmar anulación</button></div>
-      </form>
+      <p data-feedback class="gr-notice" role="status"></p>
+      <div class="gr-detail-body" hidden>
+        <div class="gr-account">
+          <h3></h3><p data-info></p><dl></dl>
+          <p data-voided></p>
+          <button type="button" class="btn btn-primary" data-top-up>Recargar tarjeta</button>
+        </div>
+        <section class="gr-history" aria-labelledby="gr-history-title">
+          <h4 id="gr-history-title">Movimientos <span></span></h4>
+          <ol></ol>
+        </section>
+        <div class="gr-tools-pane">
+          <div data-payment hidden></div>
+          <div class="gr-delivery">
+            <div data-send></div>
+            <details><summary></summary><div data-deliveries></div></details>
+          </div>
+          <button type="button" class="btn gr-void" data-start>Anular como prueba</button>
+          <form class="gr-void-form" hidden>
+            <p data-warning></p>
+            <label>Escribe los 4 últimos caracteres del código
+              <input required maxlength="4" pattern="[0-9A-Fa-f]{4}" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            </label>
+            <p role="alert"></p>
+            <div><button type="button" class="btn btn-secondary" data-cancel>Cancelar</button>
+            <button type="submit" class="btn gr-confirm" disabled>Confirmar anulación</button></div>
+          </form>
+        </div>
+      </div>
     </section>`;
   const get = selector => dialog.querySelector(selector);
   const list = get('[data-list]'), detail = get('[data-detail]'), rows = get('.gr-rows');
   const search = get('[type=search]'), filter = get('select'), notice = get('[role=status]');
   const form = get('.gr-void-form'), confirm = get('.gr-confirm'), last4 = form.querySelector('input'), back = get('[data-back]');
-  let page = 0, request = 0, timer, busy = false, selected, previousRow;
+  const detailBody = get('.gr-detail-body'), feedback = get('[data-feedback]'), payment = get('[data-payment]');
+  const topUp = get('[data-top-up]'), update = get('[data-update]'), start = get('[data-start]');
+  let page = 0, request = 0, timer, busy = false, selected, previousRow, listDirty = false;
+
+  function setBusy(value) {
+    busy = back.disabled = start.disabled = topUp.disabled = update.disabled = get('[data-close]').disabled = value;
+  }
 
   function showList() {
+    if (busy) return;
+    ++request;
     detail.hidden = true;
     list.hidden = false;
-    previousRow?.focus({preventScroll:true});
+    if (listDirty) {
+      listDirty = false;
+      get('[data-refresh]').focus();
+      void load(page);
+    } else previousRow?.focus({preventScroll:true});
   }
 
   function showDeliveryHistory(card) {
@@ -132,8 +183,8 @@ export function showGiftRegister(call) {
     get('details').open = !card.balance || !!card.voidedAt;
     showDeliveryHistory(card);
     if (!card.balance || card.voidedAt) return;
-    send.append(recipientForm(card, async ({to,requestId,repeatOf,design,dedication}) => {
-      busy = back.disabled = get('[data-start]').disabled = true;
+    send.append(recipientForm({...card,cents:card.balance}, async ({to,requestId,repeatOf,design,dedication}) => {
+      setBusy(true);
       try {
         const result = await call({action:'send_from_register',cardId:card.id,to,requestId,repeatOf,design,dedication});
         if (dialog.open && result.createdAt) {
@@ -147,21 +198,24 @@ export function showGiftRegister(call) {
         }
         return result;
       } finally {
-        busy = back.disabled = get('[data-start]').disabled = false;
+        setBusy(false);
       }
     }));
   }
 
-  function showDetail(card, button) {
+  function renderDetail(card, notice = '') {
     selected = card;
-    previousRow = button;
-    list.hidden = true;
-    detail.hidden = false;
-    form.hidden = true;
+    feedback.textContent = notice;
+    detailBody.hidden = false;
+    detail.dataset.mode = 'view';
+    form.hidden = payment.hidden = true;
+    payment.replaceChildren();
     get('h3').textContent = '•••• ' + card.ending + ' · ' + status(card);
     get('[data-info]').textContent = kind(card) + ' · ' + date(card.createdAt);
+    const total = type => card.movements.reduce((sum,m)=>m.kind===type ? sum+Math.abs(m.cents) : sum,0);
+    const reloaded = total('top_up');
     const breakdown = [
-      ['Saldo inicial',card.cents], ['Canjeado',card.cents - card.balance - card.voidedCents],
+      ['Saldo inicial',card.cents], ...(reloaded ? [['Recargado',reloaded]] : []), ['Canjeado',total('redemption')],
       ...(card.voidedAt ? [['Anulado',card.voidedCents]] : []), ['Saldo disponible',card.balance]
     ];
     const dl = get('dl');
@@ -173,10 +227,34 @@ export function showGiftRegister(call) {
       dl.append(dt,dd);
     }
     get('[data-voided]').textContent = card.voidedAt ? 'Anulada como prueba el ' + date(card.voidedAt) + '.' : '';
-    get('[data-start]').hidden = !card.balance || !!card.voidedAt;
-    showMail(card,button);
+    start.hidden = !card.balance || !!card.voidedAt;
+    topUp.hidden = !!card.voidedAt;
+    get('.gr-history h4 span').textContent = card.movements.length;
+    renderHistory(get('.gr-history ol'),card);
+    showMail(card,previousRow);
     detail.scrollTop = 0;
     back.focus();
+  }
+
+  async function showDetail(card, button) {
+    const current = ++request;
+    selected = card;
+    previousRow = button;
+    list.hidden = detailBody.hidden = true;
+    detail.hidden = false;
+    update.disabled = true;
+    feedback.textContent = 'Consultando movimientos…';
+    back.focus();
+    try {
+      const fresh = await call({action:'card_details',cardId:card.id});
+      if (!dialog.open || request !== current) return;
+      if (fresh.balance !== card.balance || fresh.voidedAt !== card.voidedAt) listDirty = true;
+      renderDetail(fresh);
+    } catch (error) {
+      if (request === current) feedback.textContent = message(error);
+    } finally {
+      if (request === current) update.disabled = false;
+    }
   }
 
   function renderRow(card) {
@@ -238,44 +316,85 @@ export function showGiftRegister(call) {
   get('[data-prev]').onclick = () => load(page - 1);
   get('[data-next]').onclick = () => load(page + 1);
   get('[data-close]').onclick = () => dialog.close();
+  dialog.oncancel = event => { if (busy) event.preventDefault(); };
   back.onclick = showList;
-  get('[data-start]').onclick = () => {
+  update.onclick = () => showDetail(selected,previousRow);
+  topUp.onclick = () => {
+    if (busy || selected.voidedAt) return;
+    detail.dataset.mode = 'payment';
+    feedback.textContent = '';
+    topUp.hidden = start.hidden = get('.gr-delivery').hidden = true;
+    payment.hidden = false;
+    showTopUp(payment,selected,{
+      cancel() {
+        detail.dataset.mode = 'view';
+        payment.hidden = true;
+        payment.replaceChildren();
+        topUp.hidden = get('.gr-delivery').hidden = false;
+        start.hidden = !selected.balance;
+        topUp.focus();
+      },
+      refresh:() => showDetail(selected,previousRow),
+      async register(input) {
+        setBusy(true);
+        try {
+          const result = await call(input);
+          if (!dialog.open) return;
+          listDirty = true;
+          const method = input.tender === 'Efectivo' ? 'en efectivo' : 'con ' + input.tender;
+          const note = result.alreadyApplied ? 'Ya se había registrado esta recarga. No se ha duplicado.' :
+            'Recarga de ' + money(input.cents) + ' registrada ' + method + '. Se conserva el mismo QR.';
+          renderDetail(result.card,note);
+        } finally {
+          setBusy(false);
+          if (dialog.open && payment.hidden) back.focus();
+        }
+      }
+    });
+  };
+  start.onclick = () => {
+    detail.dataset.mode = 'void';
+    feedback.textContent = '';
     get('.gr-delivery').hidden = true;
-    get('[data-start]').hidden = true;
+    topUp.hidden = start.hidden = true;
     form.hidden = false;
     get('[data-warning]').textContent = 'Se anularán ' + money(selected.balance) +
       ' de saldo y el código dejará de funcionar. Es irreversible. Los cobros y canjes anteriores se conservan.';
-    get('[role=alert]').textContent = '';
+    form.querySelector('[role=alert]').textContent = '';
     last4.value = '';
     confirm.disabled = true;
     last4.focus();
   };
   get('[data-cancel]').onclick = () => {
+    detail.dataset.mode = 'view';
     get('.gr-delivery').hidden = false;
     form.hidden = true;
-    get('[data-start]').hidden = false;
-    get('[data-start]').focus();
+    topUp.hidden = start.hidden = false;
+    start.focus();
   };
   last4.oninput = () => {
     const match = last4.value.toUpperCase() === selected.ending.slice(-4);
     confirm.disabled = !match;
-    get('[role=alert]').textContent = !match && last4.value.length === 4 ? 'Los caracteres no coinciden.' : '';
+    form.querySelector('[role=alert]').textContent = !match && last4.value.length === 4 ? 'Los caracteres no coinciden.' : '';
   };
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || confirm.disabled || form.hidden) return;
-    busy = true;
-    confirm.disabled = back.disabled = last4.disabled = get('[data-cancel]').disabled = true;
+    setBusy(true);
+    confirm.disabled = last4.disabled = get('[data-cancel]').disabled = true;
     let feedback;
     try {
-      const result = await call({action:'void_test',cardId:selected.id,last4:last4.value,expectedBalance:selected.balance});
+      const result = await call({action:'void_test',cardId:selected.id,last4:last4.value,expectedBalance:selected.balance,
+        expectedVersion:selected.movements.length});
       feedback = result.alreadyVoided ? 'La tarjeta ya estaba anulada.' : 'Tarjeta ' + selected.ending + ' anulada. Saldo retirado ' + money(result.voidedCents) + '.';
     } catch (error) {
       feedback = message(error);
     } finally {
-      busy = back.disabled = last4.disabled = get('[data-cancel]').disabled = false;
+      setBusy(false);
+      last4.disabled = get('[data-cancel]').disabled = false;
     }
     if (!dialog.open) return;
+    listDirty = false;
     showList();
     get('[data-refresh]').focus();
     await load(page,feedback);

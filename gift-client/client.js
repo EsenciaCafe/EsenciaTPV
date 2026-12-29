@@ -8,11 +8,12 @@ const page=get('article'), cardButton=get('#card'), pay=get('#pay'), simulate=ge
 const info=get('#info'), change=get('#change'), guide=get('#guide');
 const money=cents=>(cents/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
 
-let active=null, pending=false, polling;
+let active=null, pending=false, polling, spent=false;
 let face='front';
 
-function stop(message, retry=false){
+function stop(message, retry=false, exhausted=false){
   clearInterval(polling);
+  spent=exhausted;
   active=null;
   face='front';
   removeCard();
@@ -21,6 +22,7 @@ function stop(message, retry=false){
   page.hidden=true;
   get('#state').hidden=false;
   get('#loading').textContent=message;
+  get('#retry').textContent=spent?'Consultar saldo':'Volver a intentar';
   get('#retry').hidden=!retry;
 }
 
@@ -81,13 +83,16 @@ simulate.onclick=()=>{
 
 function render(card){
   if(card.state==='voided') return stop('Esta tarjeta se ha anulado. Si tienes alguna duda, consúltanos en Esencia.');
-  if(card.state==='spent') return stop('Has disfrutado de todo el saldo de tu tarjeta. ¡Gracias por venir a Esencia!');
+  if(card.state==='spent') return stop('Has disfrutado de todo el saldo de tu tarjeta. Puedes recargarla en caja y volver a usar este enlace.',true,true);
   if(!example && (card.state!=='active'||!card.code||!Number.isInteger(card.balance)||card.balance<=0)){
     return stop('Vuelve a abrir el enlace que te enviamos por correo.');
   }
+  spent=false;
   get('.balance strong').textContent=money(card.balance);
+  if(active?.balance!==card.balance) void showCover({design:card.design,cents:card.balance});
   info.textContent='';
   if(active){
+    if(active.balance<card.balance) change.textContent='Saldo actualizado.';
     if(face==='qr' && active.balance>card.balance) confirmDebit(active.balance,card.balance);
     else if(face==='receipt') showReceipt(money(card.balance));
     active=card;
@@ -102,7 +107,6 @@ function render(card){
     get('blockquote').hidden=!card.dedication;
     get('blockquote').textContent=card.dedication?'«'+card.dedication+'»':'';
   }
-  void showCover(card);
   controls();
   get('#state').hidden=true;
   page.hidden=false;
@@ -139,7 +143,7 @@ cardButton.onclick=pay.onclick=flip;
 document.addEventListener('keydown',event=>{
   if(event.key==='Escape' && !guide.open && face!=='front') flip();
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden && active) void refresh();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden && (active||spent)) void refresh();});
 window.addEventListener('hashchange',()=>location.reload());
 if(example) render({cents:2500,balance:2500,design:'matcha'});
 else void refresh();

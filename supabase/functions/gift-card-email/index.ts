@@ -32,7 +32,7 @@ const mailer = {
     const body = giftCardMessage(card);
     const artwork = jpeg.decode(Buffer.from(plates[card.design],'base64'), {useTArray:true});
     // The mail contains the front. The private page renders the QR on the back.
-    paintGift(artwork.data,card.design,card.cents,null);
+    paintGift(artwork.data,card.design,card.balance,null);
     const picture = jpeg.encode(artwork,94).data;
     try {
       const info = await gmail(password).sendMail({

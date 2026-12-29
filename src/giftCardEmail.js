@@ -11,10 +11,11 @@ export function giftCardMessage(card) {
   }
   const design = giftStyles[card.design] || giftStyles.isla;
   const amount = money(card.cents), available = money(card.balance ?? card.cents);
-  const partial = available !== amount;
+  const partial = card.reloaded || available !== amount;
   const title = partial ? 'Tu tarjeta de Esencia' : design.heading;
   const action = partial ? 'Abrir mi tarjeta' : 'Abrir mi regalo';
-  const intro = partial ? 'De tus ' + amount + ' iniciales te quedan ' + available + ' para tu próxima visita.'
+  const intro = card.reloaded ? 'Tienes ' + available + ' disponibles para tu próxima visita. Puedes seguir usando el mismo QR.'
+    : partial ? 'De tus ' + amount + ' iniciales te quedan ' + available + ' para tu próxima visita.'
     : 'Tienes ' + amount + ' para disfrutar en Esencia Café, en Las Galletas.';
   const note = String(card.dedication || '').trim();
   if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(card.viewToken)) {
@@ -43,7 +44,7 @@ export function giftCardMessage(card) {
       <p style="font:16px/1.5 Arial,sans-serif;color:#654e41;max-width:370px;margin:15px auto 0">${intro}</p>
     </td></tr>
     <tr><td class="gift" align="center" style="padding:0 5%">
-      <a href="${link}" style="display:block"><img src="cid:tarjeta-regalo" width="504" alt="Abrir tarjeta regalo de Esencia Café de ${amount} · ${design.name}" style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:18px"></a>
+      <a href="${link}" style="display:block"><img src="cid:tarjeta-regalo" width="504" alt="Abrir tarjeta regalo de Esencia Café de ${available} · ${design.name}" style="display:block;width:100%;max-width:504px;height:auto;border:0;border-radius:18px"></a>
     </td></tr>
     ${note ? `<tr><td align="center" style="padding:22px 9% 0;font:italic 21px/1.4 Georgia,serif;color:${design.ink};overflow-wrap:anywhere">«${escapeText(note).replaceAll('\n','<br>')}»</td></tr>` : ''}
     <tr><td align="center" style="padding:24px 12px 0">

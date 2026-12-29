@@ -65,7 +65,10 @@ export async function giftMailOperation(db, staff, input, mailer) {
       where ${fromRegister ? 'c.id=$1' : 'i.order_id=$1 and c.code=$2 and (c.staff_id=$3 or $4)'}
       for update of c`, fromRegister ? [input.cardId] : [input.orderId,input.code,staff.employeeId,staff.role === 'admin'])).rows[0];
     if (!card) throw new MailNotice('Consulta la tarjeta con el PIN de quien la cobró o de un administrador.');
-    if ((await tx.query('select 1 from tpv_bridge_private.pos_gift_card_voids where card_id=$1', [card.id])).rows.length) {
+    const {rows:[activity]} = await tx.query(`select
+      exists(select 1 from tpv_bridge_private.pos_gift_card_voids where card_id=$1) as voided,
+      exists(select 1 from tpv_bridge_private.pos_gift_card_topups where card_id=$1) as reloaded`,[card.id]);
+    if (activity.voided) {
       throw new MailNotice('Esta tarjeta está anulada y no se puede enviar.');
     }
     const previous = (await tx.query('select * from tpv_bridge_private.gift_card_email_attempts where id=$1', [input.requestId])).rows[0];
@@ -88,7 +91,7 @@ export async function giftMailOperation(db, staff, input, mailer) {
       (id,card_id,recipient_key,staff_id,state,recipient_email,design,dedication,view_token)
       values ($1,$2,$3,$4,'sending',$5,$6,$7,gen_random_uuid()) returning created_at,view_token`,
       [input.requestId,card.id,recipientKey,staff.employeeId,email,design,dedication])).rows[0];
-    return { password: secret.decrypted_secret, card:{...card,design,dedication,viewToken:attempt.view_token}, createdAt:attempt.created_at };
+    return { password: secret.decrypted_secret, card:{...card,reloaded:activity.reloaded,design,dedication,viewToken:attempt.view_token}, createdAt:attempt.created_at };
   });
   if (reservation.status) return reservation.status;
   let state;

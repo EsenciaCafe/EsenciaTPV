@@ -25,10 +25,8 @@ export async function giftImage(style, cents, code, {cover=false}={}) {
     ctx.fillRect(88,347,232,196);
     ctx.fillStyle = '#38291d';
     ctx.textAlign='center';
-    ctx.font='74px Georgia, serif';
-    ctx.fillText('✳',204,448);
     ctx.font='bold 22px Arial, sans-serif';
-    ctx.fillText('MUESTRA',204,502);
+    ctx.fillText('MUESTRA',204,453);
   }
   return canvas.toDataURL('image/jpeg',.95);
 }

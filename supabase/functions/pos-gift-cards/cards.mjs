@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
+import { historyColumn, registerTopUp, withBalances } from './ledger.mjs';
 
 const centsValid = n => Number.isInteger(n) && n > 0 && n <= 2147483647;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 const pageSize = 25;
 
-async function listCards(db, { filter = 'all', search = '', page = 0 }) {
+async function listCards(db, { filter = 'all', search = '', page = 0 }, detailId = null) {
   const term = String(search).trim();
   const suffix = term.toUpperCase().replace(/[\s-]/g, '').replace(/^ES/, '');
   if (term.length > 254 || (term && !/[a-z0-9]/i.test(term))) throw Error('Busca por el código o por el correo del destinatario.');
@@ -21,11 +22,12 @@ async function listCards(db, { filter = 'all', search = '', page = 0 }) {
     join tpv_bridge_private.pos_gift_cards c using (id)
     left join tpv_bridge_private.gift_orders o on o.id=i.order_id
     left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
-    where $5::text='' or ($1::text<>'' and right(replace(c.code,'-',''),length($1))=$1)
+    where ($6::uuid is null or c.id=$6) and ($5::text='' or ($1::text<>'' and right(replace(c.code,'-',''),length($1))=$1)
       or exists (select 1 from tpv_bridge_private.gift_card_email_attempts a
-        where a.card_id=c.id and strpos(lower(a.recipient_email),lower($5))>0)
+        where a.card_id=c.id and strpos(lower(a.recipient_email),lower($5))>0))
   )
   select *, count(*) over() as matches, sum(balance) over() as outstanding,
+    ${detailId ? historyColumn + ',' : ''}
     coalesce((select jsonb_agg(jsonb_build_object(
       'attemptId',a.id, 'recipient',a.recipient_email, 'createdAt',a.created_at,
       'design',a.design,'dedication',a.dedication,
@@ -36,14 +38,21 @@ async function listCards(db, { filter = 'all', search = '', page = 0 }) {
     from cards where $2='all' or ($2='available' and balance>0)
       or ($2='spent' and balance=0 and "voidedAt" is null)
       or ($2='voided' and "voidedAt" is not null) or ($2='invited' and discount=100)
-    order by "createdAt" desc,id desc limit $3 offset $4`, [suffix,filter,pageSize,page*pageSize,term]);
+    order by "createdAt" desc,id desc limit $3 offset $4`, [suffix,filter,pageSize,page*pageSize,term,detailId]);
   return {
     count: Number(rows[0]?.matches || 0), outstanding: Number(rows[0]?.outstanding || 0), pageSize,
     cards: rows.map(({matches, outstanding, discount, ...card}) => ({...card,discount:Number(discount)}))
   };
 }
 
-async function voidTestCard(db, staff, { cardId, last4, expectedBalance }) {
+async function cardDetails(db, cardId) {
+  if (typeof cardId !== 'string' || !uuid.test(cardId)) throw Error('Vuelve a seleccionar la tarjeta.');
+  const {cards:[card]} = await listCards(db, {}, cardId);
+  if (!card) throw Error('Tarjeta Esencia no encontrada.');
+  return withBalances(card);
+}
+
+async function voidTestCard(db, staff, { cardId, last4, expectedBalance, expectedVersion }) {
   if (!uuid.test(cardId) || !centsValid(expectedBalance) || typeof last4 !== 'string' || !/^[0-9A-F]{4}$/i.test(last4)) {
     throw Error('Comprueba los cuatro últimos caracteres de la tarjeta.');
   }
@@ -54,7 +63,10 @@ async function voidTestCard(db, staff, { cardId, last4, expectedBalance }) {
     if (!card || card.ending !== last4.toUpperCase()) throw Error('Los cuatro últimos caracteres no coinciden.');
     const prior = (await tx.query('select voided_cents from tpv_bridge_private.pos_gift_card_voids where card_id=$1',[cardId])).rows[0];
     if (prior) return {voidedCents:prior.voided_cents, alreadyVoided:true};
-    if (card.balance !== expectedBalance) throw Error('El saldo ha cambiado. Actualiza la lista antes de continuar.');
+    if (card.balance !== expectedBalance ||
+        (expectedVersion !== undefined && (await cardDetails(tx,cardId)).movements.length !== expectedVersion)) {
+      throw Error('El saldo ha cambiado. Actualiza la lista antes de continuar.');
+    }
     const pending = await tx.query(`select 1 from tpv_bridge_private.gift_card_email_attempts
       where card_id=$1 and state='sending' and created_at > now() - interval '2 minutes' limit 1`, [cardId]);
     if (pending.rows.length) throw Error('Se está enviando la tarjeta por correo. Espera a que termine el envío.');
@@ -66,20 +78,32 @@ async function voidTestCard(db, staff, { cardId, last4, expectedBalance }) {
 }
 
 export async function giftCardOperation(db, staff, input) {
-  if (input.action === 'list_cards' || input.action === 'void_test') {
+  if (['list_cards','card_details','top_up','void_test'].includes(input.action)) {
     if (staff.role !== 'admin') throw Error('Solo un administrador puede gestionar las tarjetas regalo.');
-    return input.action === 'list_cards' ? listCards(db, input) : voidTestCard(db, staff, input);
+    if (input.action === 'list_cards') return listCards(db, input);
+    if (input.action === 'card_details') return cardDetails(db, input.cardId);
+    if (input.action === 'void_test') return voidTestCard(db, staff, input);
+    const {cardId,requestId,cents,tender,expectedBalance,expectedVersion} = input;
+    if (typeof cardId !== 'string' || !uuid.test(cardId) || typeof requestId !== 'string' || !uuid.test(requestId) ||
+        !centsValid(cents) || !Number.isInteger(expectedBalance) || expectedBalance < 0 ||
+        !centsValid(expectedVersion) || !centsValid(expectedBalance + cents) ||
+        !['Efectivo','BBVA','SumUp'].includes(tender)) {
+      throw Error('Revisa la tarjeta, el importe y el medio de cobro de la recarga.');
+    }
+    return registerTopUp(db, staff, input, cardDetails);
   }
   if (input.action === 'report') {
     const from = Date.parse(input.from), to = Date.parse(input.to);
     if (!Number.isFinite(to - from) || to <= from || to - from > 32 * 86400000) throw Error('Período de cierre no válido.');
-    return (await db.query(`select id,cents,tender,created_at,null::text order_id,0 tip_cents,cents::bigint value_cents from tpv_bridge_private.pos_gift_card_issues
+    return (await db.query(`select id,cents,tender,created_at,null::text order_id,0 tip_cents,cents::bigint value_cents,false is_topup from tpv_bridge_private.pos_gift_card_issues
       where order_id is null and created_at >= $1 and created_at < $2
+      union all select t.id,t.cents,t.tender,t.created_at,null::text,0,t.cents::bigint,true
+        from tpv_bridge_private.pos_gift_card_topups t where t.created_at >= $1 and t.created_at < $2
       union all select p.id,p.cents,p.tender,p.created_at,
-        case when o.staff_id=$3 or $4 then p.order_id end,p.tip_cents,(o.result->>'valueCents')::bigint
+        case when o.staff_id=$3 or $4 then p.order_id end,p.tip_cents,(o.result->>'valueCents')::bigint,false
         from tpv_bridge_private.gift_order_payments p
         join tpv_bridge_private.gift_orders o on o.id=p.order_id where p.created_at >= $1 and p.created_at < $2
-      union all select i.id,0,null::text,i.created_at,i.order_id,0,(o.result->>'valueCents')::bigint
+      union all select i.id,0,null::text,i.created_at,i.order_id,0,(o.result->>'valueCents')::bigint,false
         from tpv_bridge_private.pos_gift_card_issues i join tpv_bridge_private.gift_orders o on o.id=i.order_id
         where i.created_at >= $1 and i.created_at < $2 and (o.staff_id=$3 or $4)
           and i.id::text = o.result #>> '{invitation,id}'

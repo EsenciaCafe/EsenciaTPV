@@ -33,6 +33,7 @@ async page => {
   const pay=page.locator('#pay');
   const assertSingleCard=async design=>{
     await front.waitFor();
+    if(!await page.locator('.label').evaluate(el=>!el.childElementCount && el.textContent.trim()==='Tarjeta regalo')) throw Error('Cabecera de tarjeta incorrecta');
     if(await page.locator('#save,[download],#dots,#prev,#next,.selector,#ticket').count()) throw Error('Controles antiguos presentes');
     if(await page.locator('body').getAttribute('data-theme')!==design) throw Error('Diseño incorrecto');
     if(await page.locator('#qr canvas').count()||await page.locator('code').isVisible()) throw Error('QR en el anverso');
@@ -118,6 +119,22 @@ async page => {
   card.state='spent';
   await page.reload();
   await page.getByText(/todo el saldo/).waitFor();
+  if(await deck.isVisible() || await page.locator('#qr canvas').count()) throw Error('QR visible sin saldo');
+  card.state='active';
+  card.balance=3005;
+  await page.getByRole('button',{name:'Consultar saldo'}).click();
+  await page.locator('.balance').getByText('30,05 €').waitFor();
+  await assertSingleCard('cumple');
+  await page.locator('#cover').evaluate(el=>{el.dataset.testSrc=el.src});
+  card.balance=4100;
+  await page.locator('#refresh').click();
+  await page.locator('.balance').getByText('41,00 €').waitFor();
+  await page.waitForFunction(()=>{const el=document.querySelector('#cover');return el.src!==el.dataset.testSrc && el.complete;});
+  await page.locator('#cover').evaluate(el=>delete el.dataset.testSrc);
+  await deck.click();
+  await page.locator('#qr canvas').waitFor();
+  if(await page.locator('code').textContent()!==card.code) throw Error('Se cambió el código al recargar');
+  await shot('recarga');
   if(errors.length) throw Error(errors.join(', '));
   return {views,errors};
 }

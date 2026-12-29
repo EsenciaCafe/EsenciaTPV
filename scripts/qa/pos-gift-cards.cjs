@@ -22,8 +22,22 @@ async page => {
     {...firstDelivery,recipient:'regalos.del.equipo.de.pruebas@example.test'},
     {...firstDelivery,recipient:'otro@example.test',attemptId:'earlier'}
   ];
-  cards[3].deliveries = [{...firstDelivery,recipient:'cliente@example.test'}];
+  cards[3].deliveries = [{...firstDelivery,recipient:'cliente@example.test',design:'pancakes'}];
   let voidCalls = 0, failList = false, registerMails = 0;
+  const topUps = [];
+  const postings = new Map();
+  let failDetail = false;
+  function detail(card) {
+    const payment = postings.get(card.id);
+    const movements = [{kind:'issue',cents:card.cents,createdAt:card.createdAt,staff:'Silvia',balanceAfter:card.cents}];
+    const afterUse = card.balance + card.voidedCents - (card.loaded || 0);
+    if (card.cents > afterUse) movements.unshift({kind:'redemption',cents:afterUse-card.cents,balanceAfter:afterUse,
+      createdAt:'2026-12-24T11:03:00Z',ticket:'2026-FS-00187',staff:'Álvaro'});
+    if (card.loaded) movements.unshift({kind:'top_up',cents:card.loaded,balanceAfter:afterUse+card.loaded,
+      createdAt:payment.created_at,tender:payment.tender,staff:'Joel'});
+    if (card.voidedAt) movements.unshift({kind:'void',cents:-card.voidedCents,balanceAfter:0,createdAt:card.voidedAt,staff:'Joel'});
+    return {...card,movements};
+  }
   await page.context().routeWebSocket('**', socket => socket.close());
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
@@ -75,6 +89,31 @@ async page => {
     if (url.pathname.endsWith('/pos-gift-cards')) {
       const input = req.postDataJSON();
       if (input.action === 'issue') throw Error('Emisión independiente inesperada');
+      if (input.action === 'card_details') {
+        if (failDetail) return route.fulfill({status:400,json:{error:'No se pudieron consultar los movimientos.'}});
+        data = detail(cards.find(card=>card.id===input.cardId));
+      }
+      if (input.action === 'top_up') {
+        if (input.cardId==='sale') {
+          if (input.tender!=='Efectivo' || input.expectedBalance!==5000 || input.expectedVersion!==1 ||
+              input.cents!==1000 || postings.has('sale') || topUps.includes(input.requestId)) throw Error('Recarga en efectivo incorrecta');
+          const payment={id:'recarga-efectivo',tender:'Efectivo',cents:1000,created_at:new Date().toISOString(),is_topup:true};
+          postings.set('sale',payment);
+          Object.assign(cards[1],{balance:6000,loaded:1000});
+          return route.fulfill({json:{alreadyApplied:false,payment,card:detail(cards[1])}});
+        }
+        if (input.cardId!=='spent' || input.expectedBalance!==0 || input.expectedVersion!==2 || input.cents!==1505 ||
+            input.tender!=='BBVA' || !input.requestId || input.code) throw Error('Datos de recarga incorrectos');
+        topUps.push(input.requestId);
+        if (topUps.length===1) {
+          cards[3].balance=cards[3].loaded=input.cents;
+          postings.set('spent',{id:'recarga-1',tender:'BBVA',cents:input.cents,created_at:new Date().toISOString(),is_topup:true});
+          return route.abort('failed');
+        }
+        if (topUps.length!==2 || topUps[0]!==input.requestId) throw Error('Recarga duplicada');
+        data = {alreadyApplied:true,payment:postings.get('spent'),card:detail(cards[3])};
+      }
+      if (input.action === 'report') data = [...postings.values()];
       if (input.action === 'list_cards') {
         if (failList) return route.fulfill({status:400,json:{error:'No se pudo consultar la lista.'}});
         const found = cards.filter(c=>(c.ending.endsWith(input.search.toUpperCase()) || c.deliveries?.some(d=>d.recipient.includes(input.search))) &&
@@ -229,10 +268,23 @@ async page => {
   const register = page.locator('.gift-register');
   await register.getByText('76,00 €').waitFor();
   await page.screenshot({path:'output/playwright/gift-register-desktop.png',animations:'disabled'});
+  await register.getByRole('button',{name:/4EDD-0F5A/}).click();
+  await register.getByText('Ticket 2026-FS-00187 · Álvaro').waitFor();
+  await register.locator('.gr-history').getByText('−7,00 €').waitFor();
+  await register.locator('.gr-history').getByText('Saldo 18,00 €').waitFor();
+  await register.locator('.gift-front[src]').evaluate(img=>img.decode());
+  await page.screenshot({path:'output/playwright/gift-movements-desktop.png',animations:'disabled'});
+  await register.locator('[data-back]').click();
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'output/playwright/gift-register-mobile.png',animations:'disabled'});
   if (await register.evaluate(el=>el.scrollWidth>el.clientWidth||el.querySelector('.gr-rows').scrollWidth>el.querySelector('.gr-rows').clientWidth)) throw Error('Listado desbordado');
-  await register.getByText(/6BE2-881A/).click();
+  failDetail = true;
+  await register.getByRole('button',{name:/6BE2-881A/}).click();
+  await register.getByText(/No se pudieron consultar los movimientos/).waitFor();
+  if (await register.locator('[data-top-up]').isVisible()) throw Error('Recarga sin saldo verificado');
+  failDetail = false;
+  await register.locator('[data-update]').click();
+  await register.locator('[data-top-up]').waitFor();
   if (await register.locator('[data-start]').isVisible() || await register.locator('.gift-email-form').count()) throw Error('Acción sobre tarjeta agotada');
   await register.locator('[data-back]').click();
   await register.getByRole('button',{name:/221B-3232/}).click();
@@ -248,6 +300,7 @@ async page => {
   await find.fill('regalo@');
   await register.getByRole('button',{name:/4EDD-0F5A/}).click();
   await register.getByText('7,00 €',{exact:true}).waitFor();
+  await page.screenshot({path:'output/playwright/gift-movements-mobile.png',animations:'disabled'});
   if (await register.getByLabel('Correo del destinatario').inputValue()!==sentTo || registerMails) throw Error('Se envió antes de confirmar o sin destinatario');
   await register.getByText('Historial de envíos (1)').click();
   if (await register.locator('.gift-choices [aria-pressed=true]').textContent()!=='Original · Café') throw Error('No se conservó el diseño anterior');
@@ -273,7 +326,8 @@ async page => {
   await register.getByText('2 tarjetas').waitFor();
   await register.getByRole('button',{name:/4EDD-0F5A/}).click();
   await register.getByText(/Anulada como prueba el/).waitFor();
-  if (await register.locator('[data-start]').isVisible() || voidCalls!==1 || await register.locator('.gift-email-form').count()) throw Error('Acción sobre tarjeta anulada');
+  if (await register.locator('[data-start],[data-top-up]').filter({visible:true}).count() || voidCalls!==1 || await register.locator('.gift-email-form').count()) throw Error('Acción sobre tarjeta anulada');
+  await register.locator('.gr-history').getByText('Anulación de prueba').waitFor();
   await register.locator('[data-back]').click();
   failList = true;
   await register.locator('[data-refresh]').click();
@@ -281,8 +335,82 @@ async page => {
   failList = false;
   await register.locator('select').selectOption('all');
   await register.getByText('58,00 €').waitFor();
+  await register.getByRole('button',{name:/E5AA-13BC/}).click();
+  await register.locator('[data-top-up]').click();
+  await register.locator('[data-amount="20"]').click();
+  await register.getByLabel('Efectivo',{exact:true}).check();
+  await register.getByText('Revisar recarga').click();
+  await register.getByText('Ya he cobrado 20,00 €').waitFor();
+  await register.getByText('Modificar',{exact:true}).click();
+  await register.locator('[data-dismiss]').click();
+  if (topUps.length) throw Error('Recarga sin confirmación');
+  await register.locator('[data-back]').click();
+  await register.getByRole('button',{name:/6BE2-881A/}).click();
+  await register.locator('[data-top-up]').click();
+  const amount=register.locator('#gr-amount'), review=register.getByText('Revisar recarga');
+  await register.getByLabel('BBVA',{exact:true}).check();
+  for (const value of ['0','-10','1,009','2e1','21474836,48']) {
+    await amount.fill(value);
+    if (await review.isEnabled()) throw Error('Importe incorrecto aceptado');
+  }
+  await amount.fill('15,05');
+  await register.locator('.gr-projection').getByText('15,05 €').waitFor();
+  await page.screenshot({path:'output/playwright/gift-reload-mobile.png',animations:'disabled'});
+  await review.click();
+  if (topUps.length) throw Error('Recarga antes de cobrar');
+  await page.setViewportSize({width:1280,height:800});
+  await page.screenshot({path:'output/playwright/gift-reload-confirm.png',animations:'disabled'});
+  await register.getByText('Ya he cobrado 15,05 €').click();
+  await register.getByText(/No vuelvas a cobrar/).waitFor();
+  await register.getByText('Reintentar registro').click();
+  await register.getByText(/Ya se había registrado esta recarga/).waitFor();
+  await register.locator('.gr-history').getByText('+15,05 €').waitFor();
+  await register.locator('.gr-history').getByText('Saldo 15,05 €').waitFor();
+  await register.locator('.gr-history').getByText('BBVA · Joel').waitFor();
+  if (topUps.length!==2 || registerMails!==1 || giftOrders.length!==3) throw Error('Duplicado o reenvío no solicitado');
+  await register.locator('.gift-front[src]').evaluate(img=>img.decode());
+  await page.screenshot({path:'output/playwright/gift-reload-complete.png',animations:'disabled'});
+  const closure = await page.evaluate(async () => {
+    const src = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/store.js').name;
+    const {store} = await import(src);
+    const date=store.toLocalDateKey(new Date());
+    const before=store.getCashClosureSummary(date);
+    await store.refreshGiftIssues(date,store.toLocalDateKey(new Date(Date.now()+86400000)));
+    const after=store.getCashClosureSummary(date);
+    return [before.giftIssueBBVA,after.giftIssueBBVA,after.expectedCard,after.expectedCash,
+      store.state.posGiftIssues.filter(i=>i.is_topup).length];
+  });
+  const expectedBBVA = totals[2] + 15.05;
+  if (closure.join()!==[expectedBBVA,expectedBBVA,expectedBBVA,totals[1],1].join()) throw Error('Cierre incorrecto tras la recarga '+closure);
+  await register.locator('[data-back]').click();
+  await register.getByText('73,05 €').waitFor();
+  await register.getByRole('button',{name:/E5AA-13BC/}).click();
+  await register.locator('[data-top-up]').click();
+  await register.locator('[data-amount="10"]').click();
+  await register.getByLabel('Efectivo',{exact:true}).check();
+  await register.getByText('Revisar recarga').click();
+  await page.setViewportSize({width:320,height:620});
+  if (await register.locator('[data-detail]').evaluate(el=>el.scrollWidth>el.clientWidth)) throw Error('Recarga desbordada en móvil');
+  await register.getByText('Ya he cobrado 10,00 €').click();
+  await register.getByText('Recarga de 10,00 € registrada en efectivo').waitFor();
+  await register.locator('.gr-history').getByText('Saldo 60,00 €').waitFor();
+  await register.locator('.gr-history').getByText('Efectivo · Joel').waitFor();
+  await register.locator('dl').getByText('0,00 €',{exact:true}).waitFor();
+  await page.setViewportSize({width:1280,height:800});
+  await register.locator('.gift-front[src]').evaluate(img=>img.decode());
+  await page.screenshot({path:'output/playwright/gift-reload-cash.png',animations:'disabled'});
+  const cash = await page.evaluate(async () => {
+    const src = performance.getEntriesByType('resource').find(entry => new URL(entry.name).pathname === '/src/store.js').name;
+    const {store} = await import(src);
+    const summary=store.getCashClosureSummary(store.toLocalDateKey(new Date()));
+    return [summary.giftIssueCash,summary.expectedCash,summary.expectedCard,summary.giftIssueTotal];
+  });
+  if (cash.join()!=='20,20,65.05,85.05' || registerMails!==1 || giftOrders.length!==3) throw Error('Cierre efectivo incorrecto '+cash);
+  await register.locator('[data-back]').click();
+  await register.getByText('83,05 €').waitFor();
   await page.keyboard.press('Escape');
   await register.waitFor({state:'detached'});
+  if (await page.locator('.tx-card.gr-tx').getByText('Recarga de tarjeta regalo').count()!==2) throw Error('Falta una recarga en Transacciones');
   await page.setViewportSize({width:1280,height:800});
   await page.locator('[data-tab="inicio"]').click();
   await page.evaluate(async id => {
@@ -298,5 +426,5 @@ async page => {
   await page.locator('#db-toast').getByText(/Solo un administrador/).waitFor();
   await page.locator('[data-tab="transacciones"]').click();
   if (await page.locator('#gift-register-open').count()) throw Error('Listado visible sin ser administrador');
-  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, redeemedCents: authorized.cents, voidCalls, registerMails };
+  return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, afterTopUp:closure, cash, redeemedCents: authorized.cents, voidCalls, registerMails };
 }
