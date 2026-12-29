@@ -264,7 +264,9 @@ async page => {
     throw Error('Canje incorrecto');
   }
   await page.locator('[data-tab="transacciones"]').click();
-  await page.locator('#gift-register-open').click();
+  if (await page.locator('#gift-register-open').count()) throw Error('Gestión de tarjetas en Transacciones');
+  await page.locator('[data-tab="ajustes"]').click();
+  await page.getByRole('button',{name:'Tarjetas regalo',exact:true}).click();
   const register = page.locator('.gift-register');
   await register.getByText('76,00 €').waitFor();
   await page.screenshot({path:'output/playwright/gift-register-desktop.png',animations:'disabled'});
@@ -418,6 +420,9 @@ async page => {
   await register.getByText('83,05 €').waitFor();
   await page.keyboard.press('Escape');
   await register.waitFor({state:'detached'});
+  await page.locator('[data-tab="ajustes"].is-active').waitFor();
+  await page.locator('[data-tab="transacciones"]').click();
+  await page.locator('.tx-card.gr-tx').getByText('Recarga de tarjeta regalo').first().waitFor();
   if (await page.locator('.tx-card.gr-tx').getByText('Recarga de tarjeta regalo').count()!==2) throw Error('Falta una recarga en Transacciones');
   await page.setViewportSize({width:1280,height:800});
   await page.locator('[data-tab="inicio"]').click();
@@ -432,7 +437,7 @@ async page => {
   if (await page.locator('.ticket-discount-btn').count()) throw Error('Descuento de tarjeta visible sin ser administrador');
   await page.locator('#split-discount-btn').click();
   await page.locator('#db-toast').getByText(/Solo un administrador/).waitFor();
-  await page.locator('[data-tab="transacciones"]').click();
-  if (await page.locator('#gift-register-open').count()) throw Error('Listado visible sin ser administrador');
+  await page.locator('[data-tab="ajustes"]').click();
+  if (await page.locator('#gift-register-open, #settings-gift-mail').count()) throw Error('Gestión de tarjetas visible sin ser administrador');
   return { receiptCalls, amounts:giftOrders.map(order=>order.total), closure: totals, afterTopUp:closure, cash, redeemedCents: authorized.cents, voidCalls, registerMails };
 }

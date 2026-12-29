@@ -2040,44 +2040,6 @@ body.light-theme .btn-quick-pay {
   line-height: 1.35;
 }
 
-/* View Content: Settings (Ajustes) Screen */
-.settings-container {
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.settings-group {
-  background-color: var(--bg-panel);
-  border: 1px solid var(--border-color);
-  border-radius: var(--border-radius-md);
-  padding: 8px 0;
-}
-
-.settings-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.settings-row:last-child {
-  border-bottom: none;
-}
-
-.settings-row-title {
-  font-size: 0.95rem;
-  font-weight: 600;
-}
-
-.settings-row-desc {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  margin-top: 2px;
-}
-
 /* Menu Manager */
 .menu-editor-embed {
   position: fixed;
@@ -5326,35 +5288,6 @@ button.modifier-option-row {
 
 .modal-table-btn.available {
   border-color: var(--border-color);
-}
-
-/* ── Theme Select Segmented Control ───────────────────────── */
-.theme-select-group {
-  display: flex;
-  gap: 4px;
-  background: var(--bg-item);
-  border: 1px solid var(--border-color);
-  padding: 3px;
-  border-radius: var(--border-radius-md);
-}
-.theme-btn-opt {
-  background: transparent;
-  border: none;
-  color: var(--text-muted);
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: var(--border-radius-sm);
-  cursor: pointer;
-  font-family: var(--font-family);
-  font-size: 0.8rem;
-  transition: all 0.15s;
-}
-.theme-btn-opt:hover {
-  color: var(--text-main);
-}
-.theme-btn-opt.active {
-  background: var(--primary) !important;
-  color: #ffffff !important;
 }
 
 /* ── Article Card Theme Adaptation (No Image) ─────────────── */

@@ -22,6 +22,12 @@ async page => {
     const req=route.request(),url=new URL(req.url());
     if(url.pathname==='/sw.js')return route.abort();
     if(url.origin===origin)return route.continue();
+    // Transacciones reads that day's gift payments via POST. Reject any other gift action.
+    if(url.pathname==='/functions/v1/pos-gift-cards' && req.method()==='POST'){
+      const {action,staffId,from,to}=req.postDataJSON();
+      if(action!=='report'||staffId!==profile.id||!(Date.parse(from)<Date.parse(to)))throw Error('Unexpected gift operation');
+      return route.fulfill({json:[]});
+    }
     if(req.method()!=='GET')writes.push(url.pathname);
     let data=[];
     if(url.pathname.endsWith('/club-tpv')) {

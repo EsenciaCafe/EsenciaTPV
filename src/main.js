@@ -42,6 +42,8 @@ import {
 import { callGiftMail, callPosGiftCard, normalizeGiftCode } from './posGiftCards.js';
 import { configureGiftMail, formatGiftMoney, selectGiftAmount, showGiftReceipt } from './posGiftCardUi.js';
 import { showGiftRegister } from './giftRegister.js';
+import { renderSettingsHome, renderOfflineSettings, updateSettingsConnectivity } from './settingsHome.js';
+import './settingsHome.css';
 import { GIFT_ARTICLE_ID, hasDiscountedGift, hasGiftArticle } from './giftArticle.js';
 import { createOrderFingerprint } from './orderIdentity.js';
 import {
@@ -212,6 +214,7 @@ let loyaltyAdminPromos = [];
 let loyaltyAdminVouchers = [];
 let loyaltyAdminLoading = false;
 let loyaltyAdminError = '';
+let settingsReturnPosition = null;
 let transactionsFiltersOpen = false;
 let transactionsPaymentFilter = 'all';
 function escapeHtml(value = '') {
@@ -701,7 +704,8 @@ function showLoyaltyPromoModal(promo = null) {
 // 1. Header component renderer
 function renderHeader(state) {
   const table = store.getSelectedTable();
-  const title = state.activeTab === 'mesas' ? 'Mesas' : table ? table.name : 'Selecciona una mesa';
+  const title = state.activeTab === 'ajustes' ? 'Ajustes'
+    : state.activeTab === 'mesas' ? 'Mesas' : table ? table.name : 'Selecciona una mesa';
   const roleLabel = store.getRoleLabel();
   const staffName = state.auth.profile?.display_name || 'Usuario';
 
@@ -1194,13 +1198,6 @@ function renderTransaccionesView(state) {
           ${activeFilter !== 'all' ? `<span>${escapeHtml(filterLabel)}</span>` : ''}
         </button>
       </div>
-      ${clubServerEnabled && state.auth.profile?.role === 'admin' ? `
-        <button type="button" class="gift-register-open" id="gift-register-open">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-            <rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 11h20M10 5v14M10 11C1 10 8 4 10 11c2-7 9-1 0 0z"/>
-          </svg>
-          Tarjetas regalo <small>Todas las fechas</small><span aria-hidden="true">›</span>
-        </button>` : ''}
       <div class="tx-date-selector" aria-label="Seleccionar día de transacciones">
         <button class="tx-date-step" id="tx-date-prev" type="button" aria-label="Día anterior" title="Día anterior">
           <span aria-hidden="true">&larr;</span>
@@ -1690,195 +1687,15 @@ function renderAjustesView(state) {
   }
 
   if (path.length === 0) {
-    // 1. Root Settings Menu
-    const tablesOptions = state.tables.map(t => {
-      const isSelected = state.selectedTableId === t.id;
-      return `<option value="${t.id}" ${isSelected ? 'selected' : ''}>${t.name} (${t.status === 'occupied' ? 'Ocupada' : t.status === 'pending-bill' ? 'Cuenta' : 'Libre'})</option>`;
-    }).join('');
+    return renderSettingsHome({
+      store, escapeHtml, club: clubEnabled, online: navigator.onLine !== false,
+      giftService: clubServerEnabled,
+      invoices: customerInvoicesEnabled && canManageInvoiceLinks()
+    });
+  }
 
-    const shiftSummary = store.getActiveShiftSummary();
-    const shiftSinceText = shiftSummary.lastClosure?.closedAt
-      ? `Desde ${new Date(shiftSummary.lastClosure.closedAt).toLocaleString('es-ES')}`
-      : `Desde inicio del dia ${formatIsoDateEs(shiftSummary.businessDate)}`;
-    const settingsMenuItems = [
-      store.canManageCatalog() ? `
-          <button class="settings-tree-item" id="settings-to-articulos">
-            <span>Art&iacute;culos</span>
-            ${chevron}
-          </button>` : '',
-      store.canManageCatalog() ? `
-          <button class="settings-tree-item" id="settings-to-menu-manager">
-            <span>
-              <strong>Menu Manager</strong>
-              <small>Disponibilidad y promociones del men&uacute; de clientes</small>
-            </span>
-            ${chevron}
-          </button>` : '',
-      store.canManageAccounting() ? `
-          <button class="settings-tree-item" id="settings-to-legal">
-            <span>Datos Fiscales</span>
-            ${chevron}
-          </button>` : '',
-      `
-        <button class="settings-tree-item" id="settings-open-accounting">
-          <span>
-            <strong>Contabilidad</strong>
-            <small>Facturas, gastos, bancos e impuestos · requiere PIN administrador</small>
-          </span>
-          ${chevron}
-        </button>`,
-      store.canViewReports() ? `
-          <button class="settings-tree-item" id="settings-to-informes">
-            <span>Informes y Ventas</span>
-            ${chevron}
-          </button>` : '',
-      store.canCloseCash() ? `
-          <button class="settings-tree-item" id="settings-to-cierre">
-            <span>Cierre de Caja</span>
-            ${chevron}
-          </button>` : '',
-      clubServerEnabled && state.auth.profile?.role === 'admin' ? `
-          <button class="settings-tree-item" id="settings-gift-mail">
-            <span>Correo de tarjetas regalo</span>
-            ${chevron}
-          </button>` : '',
-      customerInvoicesEnabled && canManageInvoiceLinks() ? `
-          <button class="settings-tree-item" id="settings-invoice-customers">
-            <span>Clientes de facturación</span>
-            ${chevron}
-          </button>` : '',
-      store.canManageLoyalty() ? `
-          <button class="settings-tree-item" id="settings-to-fidelidad">
-            <span>Fidelidad</span>
-            ${chevron}
-          </button>` : '',
-      store.canManageStaff() ? `
-          <button class="settings-tree-item" id="settings-to-staff">
-            <span>Personal y PIN</span>
-            ${chevron}
-          </button>` : ''
-    ].join('');
-
-    return `
-      <div class="view-container">
-        <h2 class="settings-nav-title">Ajustes</h2>
-        <div class="settings-tree-list">
-          ${settingsMenuItems}
-          <div style="display:none;">
-          <button class="settings-tree-item" id="settings-to-articulos">
-            <span>Art&iacute;culos</span>
-            ${chevron}
-          </button>
-          <button class="settings-tree-item" id="settings-to-legal">
-            <span>Datos Fiscales</span>
-            ${chevron}
-          </button>
-          <button class="settings-tree-item" id="settings-to-informes">
-            <span>Informes y Ventas</span>
-            ${chevron}
-          </button>
-          <button class="settings-tree-item" id="settings-to-cierre">
-            <span>Cierre de Caja</span>
-            ${chevron}
-          </button>
-          <button class="settings-tree-item" id="settings-to-fidelidad">
-            <span>Fidelidad</span>
-            ${chevron}
-          </button>
-          ${store.canManageStaff() ? `
-            <button class="settings-tree-item" id="settings-to-staff">
-              <span>Personal y PIN</span>
-              ${chevron}
-            </button>
-          ` : ''}
-          </div>
-          
-          <div style="margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 16px;">
-            <div style="font-size: 0.8rem; font-weight: 600; text-transform: uppercase; color: var(--text-muted); margin-bottom: 8px;">Configuración de Dispositivo</div>
-
-            <section class="offline-readiness-card">
-              <div class="offline-readiness-card__head">
-                <div>
-                  <strong>Trabajo sin conexión</strong>
-                  <span>${state.offline.designated ? 'Este es el TPV de emergencia' : 'Este dispositivo no está designado'}</span>
-                </div>
-                <span class="offline-readiness-pill ${state.offline.available && state.offline.hasCatalog && state.offline.hasOperationalSnapshot && state.offline.hasStaff && store.hasValidLegalProfile() ? 'is-ready' : ''}">
-                  ${state.offline.available && state.offline.hasCatalog && state.offline.hasOperationalSnapshot && state.offline.hasStaff && store.hasValidLegalProfile() ? 'Preparado' : 'Incompleto'}
-                </span>
-              </div>
-              <div class="offline-readiness-grid">
-                <span>Base local <strong>${state.offline.available ? 'OK' : 'No disponible'}</strong></span>
-                <span>Almacenamiento <strong>${state.offline.persistent ? 'Persistente' : 'Estándar'}</strong></span>
-                <span>Espacio local <strong>${state.offline.storageQuota ? `${(Number(state.offline.storageUsage || 0) / 1048576).toFixed(1)} MB usados` : 'No disponible'}</strong></span>
-                <span>Perfil fiscal <strong>${store.hasValidLegalProfile() ? 'Válido' : 'Incompleto'}</strong></span>
-                <span>Pendientes <strong>${state.offline.pending || 0}</strong></span>
-                <span>Conflictos <strong>${state.offline.conflicts || 0}</strong></span>
-              </div>
-              <div class="offline-readiness-actions">
-                ${state.offline.designated && state.offline.degraded && state.offline.mode !== 'emergency' ? `
-                  <button class="btn btn-primary" id="offline-settings-activate-btn">Activar Emergencia</button>` : ''}
-                ${store.state.auth.role === 'admin' ? `
-                  <button class="btn btn-secondary" id="offline-designate-btn">
-                    ${state.offline.designated ? 'Quitar designación' : 'Designar este TPV'}
-                  </button>` : ''}
-                <button class="btn btn-secondary" id="offline-export-btn">Exportar respaldo</button>
-                ${navigator.onLine !== false && Number(state.offline.pending || 0) > 0 ? '<button class="btn btn-primary" id="offline-settings-sync-btn">Sincronizar ahora</button>' : ''}
-              </div>
-              <small>Última sincronización: ${state.offline.lastSyncAt ? new Date(state.offline.lastSyncAt).toLocaleString('es-ES') : 'todavía no registrada'}</small>
-            </section>
-            
-            <div class="settings-row" style="padding: 12px 0; border-bottom: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-              <div>
-                <div class="settings-row-title" style="font-weight:600;">Comandera en Servicio</div>
-                <div class="settings-row-desc" style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Asignar ticket activo a una mesa</div>
-              </div>
-              <select id="settings-table-select" style="background: var(--bg-item); border: 1px solid var(--border-color); color: var(--text-main); font-family: var(--font-family); font-weight:600; padding: 6px 12px; border-radius: var(--border-radius-sm); outline:none;">
-                <option value="direct" ${state.selectedTableId === null ? 'selected' : ''}>Venta Directa (Bar)</option>
-                ${tablesOptions}
-              </select>
-            </div>
-
-            <div class="settings-row" style="padding: 12px 0; border-bottom: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-              <div>
-                <div class="settings-row-title" style="font-weight:600;">Tema Visual</div>
-                <div class="settings-row-desc" style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Elige la apariencia de la aplicación</div>
-              </div>
-              <div class="theme-select-group">
-                <button class="theme-btn-opt ${state.theme === 'light' ? 'active' : ''}" data-theme="light">Claro</button>
-                <button class="theme-btn-opt ${state.theme === 'dark' ? 'active' : ''}" data-theme="dark">Oscuro</button>
-                <button class="theme-btn-opt ${state.theme === 'system' ? 'active' : ''}" data-theme="system">Sistema</button>
-              </div>
-            </div>
-
-            <div class="settings-row" style="padding: 12px 0; border-bottom: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center;">
-              <div>
-                <div class="settings-row-title" style="font-weight:600;">Resumen de Turno</div>
-                <div class="settings-row-desc" style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">${shiftSinceText} &middot; ${shiftSummary.tickets} tickets</div>
-              </div>
-              <span style="font-weight:700; font-size:1.1rem; color:var(--secondary);">${shiftSummary.net.toFixed(2)}&euro;</span>
-            </div>
-
-            <div class="settings-row" style="padding: 12px 0; border-bottom: 1px solid var(--border-color); display:flex; justify-content:space-between; align-items:center; opacity:0.5;">
-              <div>
-                <div class="settings-row-title" style="font-weight:600;">Impresoras</div>
-                <div class="settings-row-desc" style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Ninguna impresora vinculada</div>
-              </div>
-              ${chevron}
-            </div>
-
-            <div class="settings-row" style="padding: 16px 0; display:${store.canResetTerminal() ? 'flex' : 'none'}; justify-content:space-between; align-items:center;">
-              <div>
-                <div class="settings-row-title" style="color:var(--danger); font-weight:600;">Restablecer Terminal</div>
-                <div class="settings-row-desc" style="font-size:0.75rem; color:var(--text-muted); margin-top:2px;">Vaciar tickets y borrar transacciones</div>
-              </div>
-              <button class="btn btn-secondary" id="settings-reset-btn" style="height:36px; padding:0 12px; background: rgba(239, 68, 68, 0.1); border-color: rgba(239, 68, 68, 0.2); color: var(--danger); font-size: 0.85rem;">
-                Restablecer
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
+  if (firstPath === 'offline') {
+    return renderOfflineSettings(store, backArrow, navigator.onLine !== false);
   }
 
   if (path.length === 1 && path[0] === 'menu-manager') {
@@ -1894,7 +1711,20 @@ function renderAjustesView(state) {
   }
 
   if (path.length === 1 && path[0] === 'fidelidad') {
-    if (clubEnabled) return `<div class="settings-editor-container"><h2>Club Esencia</h2><p>Identifica al socio por su QR al cobrar. Cada euro completo suma un punto, sin niveles ni propinas.</p><button class="btn btn-primary" id="club-open-team">Acceso del equipo y puntos pendientes</button>${clubPinEnabled ? '<button class="btn btn-secondary" id="club-courtesy">Puntos de cortesía</button>' : ''}<p>Los canjes pendientes se consultan desde la ficha del socio durante el cobro. Las devoluciones de compras quedan señaladas para revisar sus puntos.</p><a href="https://esencia-club.pages.dev" target="_blank" rel="noopener noreferrer">Abrir clientes y recompensas en Club Esencia</a></div>`;
+    if (clubEnabled) return `
+      <div class="view-container">
+        <div class="settings-nav-header">
+          <button type="button" class="settings-back-arrow-btn" id="settings-back-btn">${backArrow} Ajustes</button>
+        </div>
+        <h2 class="settings-nav-title">Club Esencia</h2>
+        <div class="settings-editor-container">
+          <p>Identifica al socio por su QR al cobrar. Cada euro completo suma un punto, sin niveles ni propinas.</p>
+          <button class="btn btn-primary" id="club-open-team">Acceso del equipo y puntos pendientes</button>
+          ${clubPinEnabled ? '<button class="btn btn-secondary" id="club-courtesy">Puntos de cortesía</button>' : ''}
+          <p>Los canjes pendientes se consultan desde la ficha del socio durante el cobro. Las devoluciones de compras quedan señaladas para revisar sus puntos.</p>
+          <a href="https://esencia-club.pages.dev" target="_blank" rel="noopener noreferrer">Abrir clientes y recompensas en Club Esencia</a>
+        </div>
+      </div>`;
     const selected = loyaltyAdminSelectedCustomer;
     const dashboard = loyaltyAdminDashboard || {
       totalCustomers: 0,
@@ -4136,6 +3966,7 @@ const SCROLL_PRESERVE_SELECTORS = [
   '.tables-view',
   '.products-scroll-area',
   '.tx-history-list',
+  '.settings-home',
   '.settings-tree-list',
   '.settings-editor-container',
   '.reports-scroll-area',
@@ -4331,6 +4162,14 @@ function render(state = store.state) {
   const scrollSnapshot = captureScrollState(state);
   const focusSnapshot = captureFocusState();
 
+  // Remember where the operator entered a settings subpage, only for this visit.
+  if (!state.auth.profile || state.activeTab !== 'ajustes') {
+    settingsReturnPosition = null;
+  } else if (state.settingsPath.length) {
+    const home = appRoot.querySelector('.settings-home');
+    if (home) settingsReturnPosition = { top: home.scrollTop, control: home.querySelector('button:focus')?.id };
+  }
+
   const isDesktop = window.innerWidth >= 768;
 
   // Sync Theme CSS
@@ -4420,7 +4259,7 @@ function render(state = store.state) {
 
   // Draw full app structure
   appRoot.innerHTML = `
-    <div class="app-shell">
+    <div class="app-shell${state.activeTab === 'ajustes' ? ' is-settings' : ''}">
       <div class="main-layout-container">
         ${renderHeader(state)}
         <div id="offline-banner-host">${renderOfflineBanner(state)}</div>
@@ -4436,6 +4275,16 @@ function render(state = store.state) {
   refreshDrawerOverlay();
   restoreScrollState(scrollSnapshot, state);
   restoreFocusState(focusSnapshot);
+  if (settingsReturnPosition && !state.settingsPath.length) {
+    const home = appRoot.querySelector('.settings-home');
+    if (home) {
+      home.scrollTop = settingsReturnPosition.top;
+      if (settingsReturnPosition.control) {
+        home.querySelector('#' + CSS.escape(settingsReturnPosition.control))?.focus({preventScroll:true});
+      }
+    }
+    settingsReturnPosition = null;
+  }
 }
 
 function setupAuthEventListeners(container) {
@@ -5301,12 +5150,13 @@ function bindOfflineControls(container = document) {
   const activate = container.querySelector('#offline-settings-activate-btn');
   if (activate) activate.addEventListener('click', requestEmergencyActivation);
 
-  const sync = container.querySelector('#offline-sync-now-btn, #offline-settings-sync-btn');
-  if (sync) sync.addEventListener('click', async () => {
-    sync.disabled = true;
-    const completed = await store.syncPendingOperations();
-    sync.disabled = false;
-    showToast(completed ? 'Sincronización completada.' : 'La sincronización sigue pendiente.', completed ? 'success' : 'warning');
+  container.querySelectorAll('#offline-sync-now-btn, #offline-settings-sync-btn').forEach(sync => {
+    sync.addEventListener('click', async () => {
+      sync.disabled = true;
+      const completed = await store.syncPendingOperations();
+      sync.disabled = false;
+      showToast(completed ? 'Sincronización completada.' : 'La sincronización sigue pendiente.', completed ? 'success' : 'warning');
+    });
   });
 
   const designate = container.querySelector('#offline-designate-btn');
@@ -5333,6 +5183,7 @@ function bindOfflineControls(container = document) {
 }
 
 function updateConnectivityUi(state = store.state) {
+  updateSettingsConnectivity(store, navigator.onLine !== false, bindOfflineControls);
   const currentBadge = document.querySelector('#connectivity-status-badge');
   if (currentBadge) {
     const wrapper = document.createElement('div');
@@ -7961,21 +7812,6 @@ function setupEventListeners(container) {
     });
   });
 
-  container.querySelector('#gift-register-open')?.addEventListener('click', () => {
-    const profile = store.state.auth.profile;
-    if (profile?.role !== 'admin') return;
-    const allowed = () => store.state.auth.profile?.id === profile.id && store.state.auth.profile?.role === 'admin';
-    const dialog = showGiftRegister(async input => {
-      await clubPinBridge?.ready();
-      if (!allowed()) throw Error('Vuelve a entrar con tu PIN de administrador.');
-      if (input.action === 'send_from_register') return callGiftMail(profile.id, input);
-      const result = await callPosGiftCard(profile.id, input);
-      if (input.action === 'top_up') store.recordGiftCardIssue(result.payment);
-      return result;
-    });
-    const unsubscribe = store.subscribe(() => { if (!allowed()) dialog.close(); });
-    dialog.addEventListener('close', unsubscribe, {once:true});
-  });
   container.querySelectorAll('[data-gift-order]').forEach(button => {
     button.onclick = () => openIssuedCards(button.dataset.giftOrder);
   });
@@ -8505,8 +8341,8 @@ function setupEventListeners(container) {
         return;
       }
       showConfirm(
-        '¡Restablecer de Fábrica!',
-        '¿CUIDADO!\n¿Deseas restablecer de fábrica todo el TPV?\nSe borrará el historial de ventas y los tickets de las mesas.',
+        '¿Restablecer el terminal?',
+        'Se vaciarán las comandas abiertas y se borrará el historial de ventas de este terminal.',
         () => {
           store.state.transactions = [];
           store.state.tables.forEach(t => {
@@ -8517,15 +8353,17 @@ function setupEventListeners(container) {
           store.state.directSaleTicket = { items: [] };
           store.selectTable(null);
           store.navigateSettings([]); // reset settings view too
-          showToast('TPV Restablecido.', 'success');
+          showToast('Terminal restablecido.', 'success');
         },
         null,
-        true // isDanger
+        true,
+        'Restablecer'
       );
     });
   }
 
   // Settings Tree drill-down navigation
+  container.querySelector('#settings-to-offline')?.addEventListener('click', () => store.navigateSettings(['offline']));
   const toArticulosBtn = container.querySelector('#settings-to-articulos');
   if (toArticulosBtn) {
     toArticulosBtn.addEventListener('click', () => {
@@ -8655,6 +8493,22 @@ function setupEventListeners(container) {
       store.notify();
     });
   }
+
+  container.querySelector('#gift-register-open')?.addEventListener('click', () => {
+    const profile = store.state.auth.profile;
+    if (profile?.role !== 'admin') return;
+    const allowed = () => store.state.auth.profile?.id === profile.id && store.state.auth.profile?.role === 'admin';
+    const dialog = showGiftRegister(async input => {
+      await clubPinBridge?.ready();
+      if (!allowed()) throw Error('Vuelve a entrar con tu PIN de administrador.');
+      if (input.action === 'send_from_register') return callGiftMail(profile.id, input);
+      const result = await callPosGiftCard(profile.id, input);
+      if (input.action === 'top_up') store.recordGiftCardIssue(result.payment);
+      return result;
+    });
+    const unsubscribe = store.subscribe(() => { if (!allowed()) dialog.close(); });
+    dialog.addEventListener('close', unsubscribe, {once:true});
+  });
 
   const toFidelidadBtn = container.querySelector('#settings-to-fidelidad');
   container.querySelector('#settings-invoice-customers')?.addEventListener('click', () => openInvoiceDirectory(invoiceAccess()));
