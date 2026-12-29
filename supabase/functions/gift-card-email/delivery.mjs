@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { validGiftStyle } from '../../../src/giftDesign.js';
+import { withBalances } from '../pos-gift-cards/ledger.mjs';
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const secretName = 'esencia_gift_card_gmail';
@@ -13,19 +14,56 @@ function deliveryStatus(row) {
     design: row.design, dedication: row.dedication };
 }
 
-// Only possession of the private link grants access to this single card.
-export async function openGift(db, token) {
-  if (typeof token !== 'string' || !uuid.test(token)) throw new MailNotice('El enlace de la tarjeta no es válido.');
-  const { rows:[card] } = await db.query(`select a.design,a.dedication,i.cents,c.balance,c.code,v.card_id as voided
+// Both customer reads are scoped exclusively by the original private link.
+// The customer cannot select a card by its id, receipt number or QR.
+const byGiftLink = `
     from tpv_bridge_private.gift_card_email_attempts a
     join tpv_bridge_private.pos_gift_cards c on c.id=a.card_id
     join tpv_bridge_private.pos_gift_card_issues i on i.id=c.id
     left join tpv_bridge_private.pos_gift_card_voids v on v.card_id=c.id
-    where a.view_token=$1 and a.state in ('sent','sending','unknown')`,[token]);
+    where a.view_token=$1 and a.state in ('sent','sending','unknown')`;
+
+async function readGiftLink(db, token, columns) {
+  if (typeof token !== 'string' || !uuid.test(token)) throw new MailNotice('El enlace de la tarjeta no es válido.');
+  const { rows:[card] } = await db.query(`select ${columns} ${byGiftLink}`,[token]);
   if (!card) throw new MailNotice('El enlace de la tarjeta no es válido.');
+  return card;
+}
+
+export async function openGift(db, token) {
+  const card = await readGiftLink(db,token,'a.design,a.dedication,i.cents,c.balance,c.code,v.card_id is not null as voided');
   if (card.voided) return {state:'voided'};
   if (card.balance <= 0) return {state:'spent'};
   return {state:'active',design:card.design,dedication:card.dedication,cents:card.cents,balance:card.balance,code:card.code};
+}
+
+// On demand only, separate from the QR balance poll. Read confirmed movements
+// and the balance in one snapshot. No staff, recipients, receipts or timestamps
+// are returned by this query. An exhausted card can still show its last payment.
+export async function giftMovements(db, token) {
+  const card = await readGiftLink(db,token,`c.balance, v.card_id is not null as voided,
+    case when v.card_id is null then (
+      select jsonb_agg(jsonb_build_object('kind',m.kind, 'cents',m.cents,
+        'day',(m.at at time zone 'Atlantic/Canary')::date, 'position',m.position)
+        order by m.position nulls first, m.rank, m.at, m.tie)
+      from (
+        select 'issue' as kind, i.cents, i.created_at as at, null::integer as position, 0 as rank, null::text as tie
+        union all
+        select 'redemption', -q.cents, f.created_at, null, 1, f.fiscal_number
+        from tpv_bridge_private.pos_gift_card_claims q
+        join tpv_bridge_private.pos_gift_card_redemptions r on r.claim=q.token
+        join public.fiscal_documents f on f.sale_id=r.sale_id where q.card_id=c.id
+        union all
+        select 'top_up', t.cents, t.created_at, t.prior_movements, 2, null
+        from tpv_bridge_private.pos_gift_card_topups t where t.card_id=c.id
+      ) m
+    ) end as movements`);
+  if (card.voided) return {state:'voided'};
+  const {movements} = withBalances(card);
+  return {
+    state:card.balance > 0 ? 'active' : 'spent', balance:card.balance,
+    movements:movements.map(({kind,cents,day,balanceAfter})=>({kind,cents,day,balanceAfter}))
+  };
 }
 
 export async function giftMailOperation(db, staff, input, mailer) {

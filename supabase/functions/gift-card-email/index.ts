@@ -6,7 +6,7 @@ import { plates, paintGift } from '../../../src/giftPainter.js';
 import { createPinAuth } from '../../../integrations/club/server/auth.mjs';
 import { postgresAdapter } from '../../../integrations/club/server/postgres.mjs';
 import { GIFT_SENDER, giftCardMessage } from '../../../src/giftCardEmail.js';
-import { giftMailOperation, MailNotice, openGift } from './delivery.mjs';
+import { giftMailOperation, giftMovements, MailNotice, openGift } from './delivery.mjs';
 
 const db = postgresAdapter(new pg.Pool({ connectionString: Deno.env.get('SUPABASE_DB_URL'), max: 2, statement_timeout: 10000 }));
 const auth = createPinAuth({ db, sourceProject: 'tbqvypdxcgeofsmiqmuo' });
@@ -63,6 +63,7 @@ Deno.serve(async req => {
   try {
     const { device, session, staffId, ...input } = await req.json();
     if (customer) {
+      if (input.action === 'gift_movements') return reply(await giftMovements(db,input.token));
       if (input.action !== 'open_gift') return reply({error:'Operación no disponible.'},403);
       return reply(await openGift(db,input.token));
     }

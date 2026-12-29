@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
 import {giftCardOperation} from '../supabase/functions/pos-gift-cards/cards.mjs';
-import {openGift} from '../supabase/functions/gift-card-email/delivery.mjs';
+import {giftMovements,openGift} from '../supabase/functions/gift-card-email/delivery.mjs';
 
 async function setup(db) {
   await db.exec(`create role anon; create role authenticated; create schema tpv_bridge_private;
@@ -28,6 +28,7 @@ test('recarga en caja, historial y enlace de la tarjeta original', async t => {
   const cardId = crypto.randomUUID(), view = crypto.randomUUID();
   const {code} = await run({action:'issue',requestId:cardId,cents:1500,tender:'Efectivo'});
   const details = () => run({action:'card_details',cardId});
+  const customer = () => giftMovements(db,view);
   const report = () => run({action:'report',from:new Date(Date.now()-86400000),to:new Date(Date.now()+86400000)});
   const top = {action:'top_up',cardId,requestId:crypto.randomUUID(),cents:1005,tender:'BBVA',expectedBalance:0,expectedVersion:2};
   await db.query(`insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state,design,view_token)
@@ -39,6 +40,23 @@ test('recarga en caja, historial y enlace de la tarjeta original', async t => {
     await db.query("insert into sales values ($1,'sale',null,'ada',$2,$3)", [saleId,cents/100,JSON.stringify(payload)]);
     await db.query('insert into fiscal_documents(sale_id,fiscal_number) values ($1,$2)', [saleId,ticket]);
   };
+  await t.test('el historial de cliente solo admite enlaces válidos de la propia tarjeta',async () => {
+    const failed=crypto.randomUUID();
+    await db.query(`insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state,design,view_token)
+      values(gen_random_uuid(),$1,'otro','ada','failed','pancakes',$2)`,[cardId,failed]);
+    for (const invalid of [code,cardId,failed,crypto.randomUUID(),null,'',{},[view]]) {
+      await assert.rejects(giftMovements(db,invalid),/enlace/);
+    }
+    // Summer time in the Canaries crosses midnight here.
+    await db.query("update tpv_bridge_private.pos_gift_card_issues set created_at='2025-07-12T23:15:00Z' where id=$1",[cardId]);
+    assert.deepEqual(await customer(),{state:'active',balance:1500,movements:[
+      {kind:'issue',cents:1500,balanceAfter:1500,day:'2025-07-13'}
+    ]});
+    await db.query('update tpv_bridge_private.pos_gift_card_issues set created_at=clock_timestamp() where id=$1',[cardId]);
+    await run({action:'authorize',saleId:'TX-'+crypto.randomUUID(),code,cents:100});
+    assert.equal((await customer()).movements.length,1);
+    assert.equal((await customer()).balance,1500);
+  });
   await t.test('el servidor exige sesión de administrador y cobro válido',async () => {
     for (const role of ['staff','manager',undefined]) {
       for (const action of ['top_up','card_details']) {
@@ -59,6 +77,10 @@ test('recarga en caja, historial y enlace de la tarjeta original', async t => {
   await t.test('tarjeta agotada, reintento simultáneo y acceso con el mismo código y enlace', async () => {
     await redeem(1500,'F-01');
     assert.deepEqual(await openGift(db,view),{state:'spent'});
+    const spent = await customer();
+    assert.equal(spent.state,'spent');
+    assert.equal(spent.balance,0);
+    assert.deepEqual(spent.movements.map(m=>m.cents),[-1500,1500]);
     const [a,b] = await Promise.all([run(top),run(top)]);
     assert.equal(a.payment.id,b.payment.id);
     assert.deepEqual([a.alreadyApplied,b.alreadyApplied].sort(),[false,true]);
@@ -92,6 +114,16 @@ test('recarga en caja, historial y enlace de la tarjeta original', async t => {
     assert.equal(card.cents,1500);
     assert.equal(card.movements[0].ticket,'F-02');
     assert.equal(card.movements[2].staff,'Ada');
+    const visible = await customer();
+    assert.deepEqual(Object.keys(visible).sort(),['balance','movements','state']);
+    assert.equal(visible.balance,card.balance);
+    assert.deepEqual(visible.movements.map(m=>[m.kind,m.cents,m.balanceAfter]),
+      card.movements.map(m=>[m.kind,m.cents,m.balanceAfter]));
+    for (const movement of visible.movements) {
+      assert.deepEqual(Object.keys(movement).sort(),['balanceAfter','cents','day','kind']);
+      assert.match(movement.day,/^\d{4}-\d\d-\d\d$/);
+    }
+    assert.doesNotMatch(JSON.stringify(visible),/F-0|BBVA|Efectivo|SumUp|Ada|Bea|terminal|staff|recipient|ticket|token/);
     const rows = (await report()).filter(r=>r.is_topup);
     assert.deepEqual(rows.map(r=>[r.cents,r.tender,r.order_id]),[[1005,'BBVA',null],[500,'Efectivo',null]]);
     assert.ok(rows.every(r=>!r.card_id && !r.request_id));
@@ -99,16 +131,28 @@ test('recarga en caja, historial y enlace de la tarjeta original', async t => {
   await t.test('si el saldo no se puede actualizar tampoco hay cobro en el cierre', async () => {
     await db.exec(`alter table tpv_bridge_private.pos_gift_cards add constraint simulation check(balance<=1100)`);
     await assert.rejects(run({...top,requestId:crypto.randomUUID(),expectedVersion:5,expectedBalance:1005}),/simulation/);
+    await db.exec('alter table tpv_bridge_private.pos_gift_cards drop constraint simulation');
     assert.equal((await report()).length,3);
     assert.equal((await details()).balance,1005);
   });
   await t.test('anular bloquea la recarga y no borra cobros ni reactiva copias antiguas',async () => {
+    const anotherId=crypto.randomUUID(), anotherView=crypto.randomUUID();
+    await run({action:'issue',requestId:anotherId,cents:3500,tender:'Efectivo'});
+    await db.query(`insert into tpv_bridge_private.gift_card_email_attempts(id,card_id,recipient_key,staff_id,state,design,view_token)
+      values(gen_random_uuid(),$1,'demo','ada','sent','negra',$2)`,[anotherId,anotherView]);
+    const isolated=await giftMovements(db,anotherView);
+    assert.equal(isolated.balance,3500);
+    assert.deepEqual(isolated.movements.map(m=>m.cents),[3500]);
+    assert.equal((await customer()).movements.length,5);
+    const paymentsBeforeVoid=(await report()).length;
     await run({action:'void_test',cardId,last4:code.slice(-4),expectedBalance:1005});
     await assert.rejects(run({...top,requestId:crypto.randomUUID(),expectedVersion:6}),/anulada/);
     assert.equal((await run(top)).card.balance,0);
     assert.deepEqual(await openGift(db,view),{state:'voided'});
+    assert.deepEqual(await customer(),{state:'voided'});
+    assert.deepEqual(await giftMovements(db,anotherView),isolated);
     assert.equal((await details()).movements[0].kind,'void');
-    assert.equal((await report()).length,3);
+    assert.equal((await report()).length,paymentsBeforeVoid);
     for (const role of ['anon','authenticated']) {
       await db.exec('set role ' + role);
       await assert.rejects(db.query('select * from tpv_bridge_private.pos_gift_card_topups'), /permission/);

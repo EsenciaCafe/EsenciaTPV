@@ -2,7 +2,14 @@ async page => {
   const origin='https://esenciacafe.es/tarjetas-regalo/mi-tarjeta/';
   const token='00000000-0000-4000-8000-000000000001';
   const card={state:'active',design:'isla',code:'ES-7A6F-BB45-89AB-CDEF-A7A3',cents:2500,balance:1800,dedication:'Para todos los desayunos que nos quedan juntos. ¡Feliz día, Marta!'};
-  let offline=false, views=0;
+  let offline=false, views=0, historyViews=0, delayHistory=false, delayBalance=false, voidOnHistory=false;
+  const firstGift={kind:'issue',day:'2026-12-15',cents:2500,balanceAfter:2500};
+  let movements=[
+    {kind:'redemption',day:'2026-12-29',cents:-950,balanceAfter:1800},
+    {kind:'top_up',day:'2026-12-26',cents:1000,balanceAfter:2750},
+    {kind:'redemption',day:'2026-12-23',cents:-750,balanceAfter:1750},
+    firstGift
+  ];
   const errors=[];
   const downloads=[];
   page.on('pageerror',err=>errors.push(err.message));
@@ -16,10 +23,21 @@ async page => {
     }
     if(url.endsWith('/functions/v1/gift-card-email')){
       const input=request.postDataJSON();
-      if(input.token!==token || input.action!=='open_gift') throw Error('Petición de tarjeta incorrecta');
+      if(input.token!==token || Object.keys(input).sort().join()!=='action,token') throw Error('Petición de tarjeta incorrecta');
+      if(input.action==='gift_movements'){
+        historyViews++;
+        if(offline) return route.abort();
+        if(voidOnHistory) card.state='voided';
+        const data = card.state==='voided'?{state:'voided'}:{state:card.state,balance:card.balance,movements};
+        if(delayHistory)await new Promise(resolve=>setTimeout(resolve,350));
+        return route.fulfill({json:data,headers:{'access-control-allow-origin':'https://esenciacafe.es'}});
+      }
+      if(input.action!=='open_gift') throw Error('Operación no permitida en la tarjeta de cliente');
       views++;
       if(offline) return route.abort();
-      return route.fulfill({json:card,headers:{'access-control-allow-origin':'https://esenciacafe.es'}});
+      const current={...card};
+      if(delayBalance)await new Promise(resolve=>setTimeout(resolve,700));
+      return route.fulfill({json:current,headers:{'access-control-allow-origin':'https://esenciacafe.es'}});
     }
     return route.abort();
   });
@@ -31,6 +49,7 @@ async page => {
   const front=page.locator('#cover.ready');
   const deck=page.locator('#card');
   const pay=page.locator('#pay');
+  const trigger=page.locator('#card-history'), sheet=page.locator('#movements'), history=sheet.locator('ol');
   const assertSingleCard=async design=>{
     await front.waitFor();
     if(!await page.locator('.label').evaluate(el=>!el.childElementCount && el.textContent.trim()==='Tarjeta regalo')) throw Error('Cabecera de tarjeta incorrecta');
@@ -52,10 +71,11 @@ async page => {
   await page.locator('#simulate').click();
   await page.locator('#remaining').getByText('20,00 €').waitFor();
   await page.keyboard.press('Escape');
-  if(views) throw Error('Se usaron datos privados en la muestra');
+  if(views||historyViews||await page.locator('[aria-controls=movements]:visible').count()) throw Error('Se usaron datos privados en la muestra');
   await page.goto(origin+'#'+token);
   await page.locator('.balance').getByText('18,00 €').waitFor();
   await assertSingleCard('isla');
+  if(historyViews || await sheet.isVisible()) throw Error('El historial se cargó al abrir la tarjeta');
   await shot('cliente');
   await deck.focus();
   await page.keyboard.press('ArrowRight');
@@ -74,6 +94,19 @@ async page => {
   await page.locator('code').getByText(card.code).waitFor();
   if(await page.locator('dialog[open],#simulate:visible').count()) throw Error('Ventana o simulación para tarjeta privada');
   await shot('qr-390');
+  if(historyViews) throw Error('El giro consultó el historial');
+  await trigger.click();
+  await history.getByText('Regalo inicial').waitFor();
+  await sheet.locator('#available').getByText('18,00 €').waitFor();
+  await sheet.locator('#spent').getByText('17,00 €').waitFor();
+  await sheet.locator('#reloaded').getByText('10,00 €').waitFor();
+  await history.getByText('Saldo 27,50 €').waitFor();
+  if(await history.locator('li').count()!==4 || historyViews!==1) throw Error('Historial incompleto');
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({state:'hidden'});
+  await history.locator('li').first().waitFor({state:'detached'});
+  if(await deck.getAttribute('aria-pressed')!=='true'||!await page.locator('#qr canvas').isVisible()) throw Error('El historial ocultó el QR al cerrarse');
+  if(!await trigger.evaluate(el=>document.activeElement===el)) throw Error('No se devolvió el foco al cerrar');
   await deck.click();
   await pay.click();
   await page.locator('#qr canvas').waitFor();
@@ -87,12 +120,20 @@ async page => {
     });
     if(!fits) throw Error('El QR no cabe en '+width);
     if(await page.locator('.print').evaluate(el=>el.scrollWidth>el.clientWidth+1)) throw Error('Texto cortado en '+width);
+    await trigger.click();
+    await history.waitFor();
+    if(await sheet.evaluate(el=>el.scrollWidth>el.clientWidth+1 || el.scrollHeight>el.clientHeight+1 ||
+      el.querySelector('ol').scrollWidth>el.querySelector('ol').clientWidth+1 || el.getBoundingClientRect().bottom>innerHeight+1)) throw Error('Movimientos fuera de pantalla en '+width);
+    await shot('movimientos-'+width);
+    await sheet.locator('.close').click();
+    await sheet.waitFor({state:'hidden'});
   }
   await page.setViewportSize({width:390,height:844});
   await page.locator('#refresh:enabled').waitFor();
   card.balance=705;
   await page.locator('#remaining').getByText('7,05 €').waitFor({timeout:11000});
   if(await page.locator('#qr canvas').count()) throw Error('QR tras un canje');
+  if(historyViews!==5) throw Error('La actualización de saldo pidió los movimientos sin permiso');
   await shot('canje');
   await page.keyboard.press('Escape');
   for(const style of ['cafe','fiesta','jardin','matcha','cafes','pancakes','negra','cumple']){
@@ -107,6 +148,15 @@ async page => {
     await deck.click();
   }
   offline=true;
+  await trigger.click();
+  await sheet.getByText(/No se pudieron consultar/).waitFor();
+  offline=false;
+  movements=[{kind:'redemption',day:'2026-12-29',cents:-1095,balanceAfter:705},...movements];
+  await sheet.getByText('Volver a intentar').click();
+  await history.getByText('−10,95 €').waitFor();
+  await page.mouse.click(15,35);
+  await sheet.waitFor({state:'hidden'});
+  offline=true;
   await page.locator('#refresh').click();
   await page.locator('#info').getByText(/último saldo/).waitFor();
   offline=false;
@@ -116,10 +166,17 @@ async page => {
   await page.locator('#refresh').click();
   await page.getByText(/se ha anulado/).waitFor();
   if(await front.count()||await deck.isVisible()||await page.locator('#qr canvas').count()||await page.locator('code').textContent()) throw Error('Tarjeta anulada aún visible');
+  if(await page.locator('[aria-controls=movements]:visible').count()) throw Error('Se permite consultar una tarjeta anulada');
   card.state='spent';
+  card.balance=0;
+  movements=[{kind:'redemption',day:'2026-12-29',cents:-705,balanceAfter:0},...movements];
   await page.reload();
   await page.getByText(/todo el saldo/).waitFor();
   if(await deck.isVisible() || await page.locator('#qr canvas').count()) throw Error('QR visible sin saldo');
+  await page.locator('#spent-history').click();
+  await sheet.locator('#available').getByText('0,00 €').waitFor();
+  await history.getByText('−7,05 €').waitFor();
+  await sheet.locator('.close').click();
   card.state='active';
   card.balance=3005;
   await page.getByRole('button',{name:'Consultar saldo'}).click();
@@ -135,6 +192,28 @@ async page => {
   await page.locator('#qr canvas').waitFor();
   if(await page.locator('code').textContent()!==card.code) throw Error('Se cambió el código al recargar');
   await shot('recarga');
+  delayHistory=true;
+  await trigger.click();
+  await sheet.getByText('Consultando movimientos…').waitFor();
+  await sheet.locator('.close').click();
+  delayHistory=false;
+  movements=Array.from({length:32},(_,i)=>({kind:'top_up',day:'2026-12-29',cents:50,balanceAfter:4100-i*50})).concat(firstGift);
+  await trigger.click();
+  await history.getByText('Regalo inicial').waitFor();
+  await history.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+  await page.waitForTimeout(425);
+  if(await history.locator('li').count()!==33 || !await history.evaluate(el=>el.scrollTop>0)) throw Error('Respuesta tardía o historial largo sin desplazamiento');
+  await sheet.locator('.close').click();
+  await history.locator('li').first().waitFor({state:'detached'});
+  await page.locator('#refresh:enabled').waitFor();
+  delayBalance=true;
+  await page.locator('#refresh').click();
+  await page.locator('#refresh:disabled').waitFor();
+  voidOnHistory=true;
+  await trigger.click();
+  await page.getByText(/se ha anulado/).waitFor();
+  await page.locator('#refresh:enabled').waitFor({state:'attached'});
+  if(await history.locator('li').count()||await deck.isVisible())throw Error('Datos visibles tras la anulación');
   if(errors.length) throw Error(errors.join(', '));
-  return {views,errors};
+  return {views,historyViews,errors};
 }

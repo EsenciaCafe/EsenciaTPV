@@ -20,6 +20,10 @@
     <symbol id="tick" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
     <symbol id="rotate" viewBox="0 0 24 24"><path d="M5 8C-1 10 0 17 12 17s13-7 7-9 M9 13l4 4-4 4 M7 11V4h10v7"/></symbol>
     <symbol id="reload" viewBox="0 0 24 24"><path d="M20 5v6h-6m6-1a8 8 0 1 0-1 6"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="cup" viewBox="0 0 24 24"><path d="M3 8h14v5a7 7 0 0 1-14 0zm14 1h2a3 3 0 0 1 0 6h-2M5 21h11M7 5V3m6 2V3"/></symbol>
+    <symbol id="gift" viewBox="0 0 24 24"><path d="M4 12v9h16v-9M2 8h20v4H2zm10 0v13m0-13C4 8 4 2 7.5 2 11 2 12 8 12 8s1-6 4.5-6C20 2 20 8 12 8Z"/></symbol>
+    <symbol id="add" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 10h3m6.5 0v5M13 12.5h5"/></symbol>
   </svg>
   <header>
     <a class="brand" href="https://esenciacafe.es/" aria-label="Esencia Café"><img alt="Esencia · Mini Pancakes & Coffee" src="../public/brand/esencia-logo-transparent.png"></a>
@@ -32,6 +36,9 @@
     <div id="state">
       <p id="loading" role="status">Abriendo tu tarjeta…</p>
       <button class="primary" id="retry" hidden>Volver a intentar</button>
+      <button id="spent-history" class="view-history" aria-haspopup="dialog" aria-controls="movements" hidden>
+        Ver movimientos <svg aria-hidden="true"><use href="#chevron"/></svg>
+      </button>
     </div>
     <article hidden>
       <div class="intro">
@@ -73,7 +80,14 @@
         </div>
         <div id="real" hidden>
           <blockquote hidden></blockquote>
-          <div class="balance">Saldo disponible <strong></strong><button id="refresh" aria-label="Actualizar saldo"><svg aria-hidden="true"><use href="#reload"/></svg></button></div>
+          <div class="balance">
+            <button id="card-history" aria-haspopup="dialog" aria-controls="movements">
+              Saldo disponible
+              <span class="view-history">Ver movimientos <svg aria-hidden="true"><use href="#chevron"/></svg></span>
+            </button>
+            <strong aria-live="polite"></strong>
+            <button id="refresh" aria-label="Actualizar saldo"><svg aria-hidden="true"><use href="#reload"/></svg></button>
+          </div>
         </div>
         <p id="change" role="status"></p>
         <p id="info" role="status"></p>
@@ -93,6 +107,20 @@
       <path d="M0 13C216 13 263 104 596 70S977 92 1166 67Q1364 42 1440 4V108H0Z"/>
     </svg>
   </div>
+  <dialog id="movements" aria-labelledby="movements-title">
+    <div class="movements-heading">
+      <h2 id="movements-title">Movimientos</h2>
+      <button type="button" class="close" aria-label="Cerrar movimientos" autofocus><svg aria-hidden="true"><use href="#x"/></svg></button>
+    </div>
+    <p id="movements-info" role="status"></p>
+    <button id="movements-retry" type="button" hidden>Volver a intentar</button>
+    <dl id="movements-summary" hidden>
+      <div><dt>Saldo</dt><dd id="available"></dd></div>
+      <div><dt>Gastado</dt><dd id="spent"></dd></div>
+      <div><dt>Recargado</dt><dd id="reloaded"></dd></div>
+    </dl>
+    <ol id="movements-list" aria-label="Del más reciente al más antiguo" hidden></ol>
+  </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
     <button class="close" aria-label="Cerrar ayuda"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="guideTitle">Cómo funciona</h2>
@@ -101,8 +129,8 @@
     <h3>Al pagar en caja</h3>
     <p>Abre el enlace privado que recibiste por correo. Toca la tarjeta para darle la vuelta y enseña el QR. Si el lector no lo reconoce, dinos el código que aparece debajo.</p>
     <h3>Para la próxima visita</h3>
-    <p>Si te queda saldo, puedes usarlo otro día. Vuelve al mismo enlace para consultar cuánto te queda.</p>
-    <p class="sub">Conserva el correo y no compartas tu enlace. Quien lo tenga podrá usar la tarjeta.</p>
+    <p>Usa el saldo en varias visitas o recarga la tarjeta en caja. Pulsa «Ver movimientos» junto al saldo para consultar tus pagos y recargas.</p>
+    <p class="sub">Conserva el correo y no compartas tu enlace. Quien lo tenga podrá usar la tarjeta y ver sus movimientos.</p>
     <a class="primary" href="https://maps.app.goo.gl/MLx2NdXCA6LpRxgu6">Cómo llegar a Esencia <svg aria-hidden="true"><use href="#arrow"/></svg></a>
   </dialog>
   <script type="module" src="./client.js"></script>

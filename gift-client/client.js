@@ -1,5 +1,6 @@
 import {giftSite} from '../src/giftDesign.js';
 import {showCover,showQR,showReceipt,returnToFront,removeCard} from './card.js';
+import {setupMovements} from './movements.js';
 
 const get=id=>document.querySelector(id);
 const token=location.hash.slice(1);
@@ -8,10 +9,22 @@ const page=get('article'), cardButton=get('#card'), pay=get('#pay'), simulate=ge
 const info=get('#info'), change=get('#change'), guide=get('#guide');
 const money=cents=>(cents/100).toLocaleString('es-ES',{style:'currency',currency:'EUR'});
 
-let active=null, pending=false, polling, spent=false;
+let active=null, pending=false, polling, spent=false, balanceRead=0;
 let face='front';
+const movements=setupMovements({
+  read:signal=>requestGift('gift_movements',signal), money,
+  onClose(snapshot){
+    if(snapshot?.state==='invalid'||snapshot?.state==='voided') return render(snapshot);
+    if(!active && !spent) return;
+    // Keep an open QR on its reverse. Check the balance again after a payment,
+    // a top-up or a long pause in the scan, without requesting history again.
+    if(face==='qr'||(snapshot && snapshot.balance!==(active?.balance??0))) void refresh();
+  }
+});
 
 function stop(message, retry=false, exhausted=false){
+  // A slow balance response must not restore a code revoked by a newer read.
+  balanceRead++;
   clearInterval(polling);
   spent=exhausted;
   active=null;
@@ -24,6 +37,7 @@ function stop(message, retry=false, exhausted=false){
   get('#loading').textContent=message;
   get('#retry').textContent=spent?'Consultar saldo':'Volver a intentar';
   get('#retry').hidden=!retry;
+  get('#spent-history').hidden=!spent;
 }
 
 function controls(){
@@ -63,7 +77,7 @@ function flip(){
       info.textContent='Pulsa el icono junto al saldo para volver a consultarlo.';
       return;
     }
-    if(!document.hidden) void refresh();
+    if(!document.hidden && !movements.open) void refresh();
   },5000);
 }
 
@@ -82,6 +96,7 @@ simulate.onclick=()=>{
 };
 
 function render(card){
+  if(card.state==='invalid') return stop('El enlace de la tarjeta no es válido.');
   if(card.state==='voided') return stop('Esta tarjeta se ha anulado. Si tienes alguna duda, consúltanos en Esencia.');
   if(card.state==='spent') return stop('Has disfrutado de todo el saldo de tu tarjeta. Puedes recargarla en caja y volver a usar este enlace.',true,true);
   if(!example && (card.state!=='active'||!card.code||!Number.isInteger(card.balance)||card.balance<=0)){
@@ -112,25 +127,33 @@ function render(card){
   page.hidden=false;
 }
 
+async function requestGift(action,signal=AbortSignal.timeout(14000)){
+  const response=await fetch('https://tbqvypdxcgeofsmiqmuo.supabase.co/functions/v1/gift-card-email',{
+    method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
+    headers:{'content-type':'application/json'},body:JSON.stringify({action,token}),signal
+  });
+  const data=await response.json();
+  if(response.ok) return data;
+  if(response.status===400 && data.error==='El enlace de la tarjeta no es válido.') return {state:'invalid'};
+  throw Error();
+}
+
 async function refresh(){
-  if(pending||example) return;
+  if(pending||example||movements.open) return;
   if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(token)){
     return stop('El enlace está incompleto. Ábrelo desde tu correo de Esencia.');
   }
   pending=get('#refresh').disabled=true;
+  const current=++balanceRead;
   get('#retry').hidden=true;
   if(!active) get('#loading').textContent='Abriendo tu tarjeta…';
   try{
-    const response=await fetch('https://tbqvypdxcgeofsmiqmuo.supabase.co/functions/v1/gift-card-email',{
-      method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',
-      headers:{'content-type':'application/json'},body:JSON.stringify({action:'open_gift',token}),
-      signal:AbortSignal.timeout(14000)
-    });
-    const data=await response.json();
-    if(response.ok) render(data);
-    else if(response.status===400 && data.error==='El enlace de la tarjeta no es válido.') stop(data.error);
-    else throw Error();
+    const data=await requestGift('open_gift');
+    if(current!==balanceRead) return;
+    if(movements.open && (data.state==='voided'||data.state==='invalid')) movements.close();
+    render(data);
   }catch{
+    if(current!==balanceRead) return;
     if(active) info.textContent='Sin conexión. Se muestra el último saldo consultado.';
     else stop('No pudimos consultar tu tarjeta. Comprueba la conexión y vuelve a intentarlo.',true);
   }finally{pending=get('#refresh').disabled=false;}
@@ -141,9 +164,9 @@ get('#help').onclick=()=>guide.showModal();
 guide.querySelector('.close').onclick=()=>guide.close();
 cardButton.onclick=pay.onclick=flip;
 document.addEventListener('keydown',event=>{
-  if(event.key==='Escape' && !guide.open && face!=='front') flip();
+  if(event.key==='Escape' && !guide.open && !movements.open && face!=='front') flip();
 });
-document.addEventListener('visibilitychange',()=>{if(!document.hidden && (active||spent)) void refresh();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden && !movements.open && (active||spent)) void refresh();});
 window.addEventListener('hashchange',()=>location.reload());
 if(example) render({cents:2500,balance:2500,design:'matcha'});
 else void refresh();
