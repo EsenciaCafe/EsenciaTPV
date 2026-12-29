@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tpv-cache-v116-gift-movements';
+const CACHE_NAME = 'tpv-cache-v117-gift-safe-area';
 const BASE_URL = new URL('./', self.location.href);
 const BUILD_ASSETS = /* __PRECACHE_ASSETS__ */ [];
 const ASSETS = [

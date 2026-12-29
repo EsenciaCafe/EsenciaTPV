@@ -278,6 +278,14 @@ async page => {
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'output/playwright/gift-register-mobile.png',animations:'disabled'});
   if (await register.evaluate(el=>el.scrollWidth>el.clientWidth||el.querySelector('.gr-rows').scrollWidth>el.querySelector('.gr-rows').clientWidth)) throw Error('Listado desbordado');
+  await register.evaluate(el=>el.style.setProperty('--safe-area-top','59px'));
+  const closeRegister = register.getByRole('button',{name:'Cerrar',exact:true});
+  const closeBox = await closeRegister.boundingBox();
+  if (!closeBox || closeBox.y < 59 || closeBox.width < 44 || closeBox.height < 44) throw Error('Cierre bajo el notch o demasiado pequeño');
+  await closeRegister.click();
+  await register.waitFor({state:'detached'});
+  await page.locator('#gift-register-open').click();
+  await register.getByText('76,00 €').waitFor();
   failDetail = true;
   await register.getByRole('button',{name:/6BE2-881A/}).click();
   await register.getByText(/No se pudieron consultar los movimientos/).waitFor();
